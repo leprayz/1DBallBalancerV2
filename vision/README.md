@@ -70,7 +70,8 @@ python tracker.py
 - **angle**: beam angle relative to the base in degrees, positive when the right end (ID 1) is higher. It is measured in 3D with the calibration, so the camera may look at the beam from an angle.
 - Level the beam (spirit level, or by eye) and press **Z** to set that as zero, then **S** to save it in `tracker_settings.json`. This takes out small errors in where the markers are glued.
 - **ball**: position in mm from the middle between the end-cap markers, positive toward the right end. The ball is found by colour (`--ball orange` default, or `--ball white`). If it is not found, press **T**: a second window shows the colour mask and has sliders for the HSV range. Move them until only the ball is white, then **S** to save.
-- `--log run.csv` writes time, angle and ball position for every frame.
+- `--log run.csv` writes, for every frame, the capture time, the latency, the angle and the ball position.
+- Low delay: the camera is read in a background thread and only the newest frame is processed, so frames are skipped rather than queued. Markers are searched only near their last position, the ball only along the beam. The bottom line shows the camera rate, the measured rate, the latency (frame arrival to result) and the number of skipped frames. The window is redrawn 15 times a second (`--display-fps`); `--no-display` runs without a window and prints a status line every second instead. The delay inside the camera and its driver (and EOS Webcam Utility) comes on top and cannot be seen by the software.
 - `--no-calib` runs without a calibration file. The angle is then measured in the image and is only right when the camera looks straight at the beam.
 
 All options: `python tracker.py --help`.

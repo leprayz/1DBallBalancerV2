@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -106,6 +107,7 @@ def _try_open(index, be, width, height, fps, pixel_format, force):
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
     if force and fps:
         cap.set(cv2.CAP_PROP_FPS, fps)
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)   # keep no old frames in the driver queue (not every backend obeys)
     for _ in range(5):          # virtual cameras sometimes need a few reads before the first frame
         if cap.read()[0]:
             return cap
@@ -157,6 +159,52 @@ def open_camera(index=DEFAULT_CAMERA, width=None, height=None, fps=30, pixel_for
         print("  The camera delivers fewer frames than requested. Usual causes: the format is not MJPG "
               "(try --format MJPG), or the exposure is too long in dim light (more light, or --exposure -6).")
     return cap
+
+
+class FrameGrabber:
+    """Reads the camera in a background thread and keeps only the newest frame.
+
+    The processing loop never gets an old frame from a queue: if it is slower than the camera,
+    frames are skipped instead of piling up and adding delay. Each frame carries the
+    time.perf_counter() timestamp of the moment it arrived from the driver."""
+
+    def __init__(self, cap):
+        self.cap = cap
+        self.cond = threading.Condition()
+        self.frame, self.t, self.seq = None, 0.0, 0
+        self.fps = 0.0
+        self.running = True
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self):
+        last = None
+        while self.running:
+            ok, frame = self.cap.read()
+            t = time.perf_counter()
+            with self.cond:
+                if not ok:
+                    self.running = False
+                else:
+                    self.frame, self.t, self.seq = frame, t, self.seq + 1
+                    if last is not None:
+                        self.fps = 0.9 * self.fps + 0.1 / max(t - last, 1e-6)
+                    last = t
+                self.cond.notify_all()
+
+    def read(self, after_seq=0, timeout=2.0):
+        """Wait for a frame newer than after_seq. Returns (frame, t_capture, seq) or None if the camera stopped."""
+        with self.cond:
+            if not self.cond.wait_for(lambda: self.seq > after_seq or not self.running, timeout):
+                return None
+            if self.seq <= after_seq:
+                return None
+            return self.frame, self.t, self.seq
+
+    def stop(self):
+        self.running = False
+        self.thread.join(timeout=1.0)
+        self.cap.release()
 
 
 def save_calibration(path, camera_matrix, dist_coeffs, image_size, rms, n_frames, board):

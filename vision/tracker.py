@@ -22,7 +22,7 @@ import time
 import cv2
 import numpy as np
 
-from common import DEFAULT_CALIB, add_camera_args, list_cameras, HERE, load_calibration, open_camera, put_text
+from common import DEFAULT_CALIB, FrameGrabber, add_camera_args, list_cameras, HERE, load_calibration, open_camera, put_text
 
 SETTINGS_FILE = HERE / "tracker_settings.json"
 
@@ -101,7 +101,8 @@ class BeamTracker:
                 for c, i in zip(corners, ids.ravel()) if int(i) in self.wanted}
 
     def _find_in_roi(self, gray, i):
-        """Search again in a small, enlarged and contrast-boosted window around the last position."""
+        """Search in a small window around the last position, enlarged if the marker is small,
+        and once more with a contrast boost if needed."""
         c = self.last[i][0]
         side = max(np.linalg.norm(c[0] - c[2]), 8)
         x0, y0 = np.int32(c.min(axis=0) - side)
@@ -121,10 +122,19 @@ class BeamTracker:
         return None
 
     def detect(self, frame, now=None):
-        """Find the wanted markers. Each marker gets a 'source': full, contrast, roi or held."""
-        now = time.monotonic() if now is None else now
+        """Find the wanted markers. Each marker gets a 'source': roi (near its last position), full, contrast or held."""
+        now = time.perf_counter() if now is None else now
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        found = {i: (c, "full") for i, c in self._find(gray).items()}
+        found = {}
+        # fast path: when every marker was seen a moment ago, search only small windows around them
+        if all(i in self.last and now - self.last[i][1] < 0.2 for i in self.wanted):
+            for i in self.wanted:
+                c = self._find_in_roi(gray, i)
+                if c is not None:
+                    found[i] = (c, "roi")
+        if len(found) < len(self.wanted):            # whole image
+            for i, c in self._find(gray).items():
+                found.setdefault(i, (c, "full"))
         if len(found) < len(self.wanted):            # second pass on a contrast-enhanced image
             for i, c in self._find(self.enhance(gray)).items():
                 found.setdefault(i, (c, "contrast"))
@@ -207,7 +217,20 @@ class BeamTracker:
     # ---------- ball ----------
 
     def ball_mask(self, frame, markers):
-        """Colour mask, limited to a band around the line between the end-cap markers."""
+        """Colour mask, limited to a band around the line between the end-cap markers.
+        Only the part of the image around the band is processed. Returns the mask and its (x, y) offset."""
+        x0 = y0 = 0
+        band = None
+        if self.id_left in markers and self.id_right in markers:
+            a, b = markers[self.id_left]["center_px"], markers[self.id_right]["center_px"]
+            side = np.linalg.norm(markers[self.id_left]["corners"][0] - markers[self.id_left]["corners"][1])
+            width = max(3, int(side * 4))   # ball (40 mm) sits above the marker centres: about 4 marker sizes
+            h, w = frame.shape[:2]
+            x0, y0 = np.int32(np.maximum(np.minimum(a, b) - width, 0))
+            x1, y1 = np.int32(np.minimum(np.maximum(a, b) + width, (w, h)))
+            frame = frame[y0:y1, x0:x1]
+            band = np.zeros(frame.shape[:2], np.uint8)
+            cv2.line(band, tuple(np.int32(a - (x0, y0))), tuple(np.int32(b - (x0, y0))), 255, width)
         hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
         s = self.hsv
         lo = np.array([s["h_min"], s["s_min"], s["v_min"]], np.uint8)
@@ -217,20 +240,15 @@ class BeamTracker:
         else:  # hue range wrapping round red
             mask = cv2.inRange(hsv, np.array([0, lo[1], lo[2]], np.uint8), np.array([s["h_max"], hi[1], hi[2]], np.uint8))
             mask |= cv2.inRange(hsv, np.array([s["h_min"], lo[1], lo[2]], np.uint8), np.array([179, hi[1], hi[2]], np.uint8))
-        if self.id_left in markers and self.id_right in markers:
-            a, b = markers[self.id_left]["center_px"], markers[self.id_right]["center_px"]
-            side = np.linalg.norm(markers[self.id_left]["corners"][0] - markers[self.id_left]["corners"][1])
-            band = np.zeros_like(mask)
-            # ball (40 mm) can sit above or below the marker centres: band of about 4 marker sizes
-            cv2.line(band, tuple(np.int32(a)), tuple(np.int32(b)), 255, max(3, int(side * 4)))
+        if band is not None:
             mask &= band
             for m in markers.values():  # white marker borders must not count as ball
-                cv2.fillConvexPoly(mask, np.int32(m["corners"]), 0)
+                cv2.fillConvexPoly(mask, np.int32(m["corners"] - (x0, y0)), 0)
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
-        return mask
+        return mask, (int(x0), int(y0))
 
     def find_ball(self, frame, markers):
-        mask = self.ball_mask(frame, markers)
+        mask, offset = self.ball_mask(frame, markers)
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         best = None
         for c in contours:
@@ -244,8 +262,8 @@ class BeamTracker:
             if best is None or area > best[0]:
                 best = (area, (cx, cy), r)
         if best is None:
-            return None, mask
-        return {"center_px": np.array(best[1]), "radius_px": best[2]}, mask
+            return None, (mask, offset)
+        return {"center_px": np.array(best[1]) + offset, "radius_px": best[2]}, (mask, offset)
 
     def ball_position(self, ball, markers, frame3d):
         """Ball position along the beam in mm from the beam middle (positive toward the right end cap)."""
@@ -270,8 +288,10 @@ class BeamTracker:
 
     # ---------- one frame ----------
 
-    def process(self, frame):
-        markers = self.detect(frame)
+    def process(self, frame, t_capture=None):
+        """Everything for one frame. t_capture: time.perf_counter() when the frame arrived."""
+        t_capture = time.perf_counter() if t_capture is None else t_capture
+        markers = self.detect(frame, t_capture)
         raw, frame3d = self.beam_angle(markers)
         angle = None if raw is None else raw - self.zero_offset
         ball, mask = self.find_ball(frame, markers)
@@ -279,7 +299,7 @@ class BeamTracker:
         if ball is not None and self.id_left in markers and self.id_right in markers:
             pos = self.ball_position(ball, markers, frame3d)
         return {"markers": markers, "angle_raw": raw, "angle": angle, "ball": ball, "ball_mm": pos,
-                "mask": mask, "frame3d": frame3d}
+                "mask": mask, "frame3d": frame3d, "t_capture": t_capture}
 
     def draw(self, frame, res):
         view = frame.copy()
@@ -380,7 +400,12 @@ def main():
                     help="seconds a base marker keeps its last position when it is not seen (default 2)")
     ap.add_argument("--hold-beam", type=float, default=0.1,
                     help="seconds an end-cap marker keeps its last position when it is not seen (default 0.1)")
-    ap.add_argument("--log", help="write time, angle and ball position to this CSV file")
+    ap.add_argument("--log", help="write capture time, latency, angle and ball position to this CSV file")
+    ap.add_argument("--display-fps", type=float, default=15,
+                    help="how often the window is redrawn (default 15). Drawing costs time; "
+                         "measuring always runs at the camera's full rate")
+    ap.add_argument("--no-display", action="store_true",
+                    help="no window at all (lowest delay); prints a status line every second, Ctrl+C quits")
     args = ap.parse_args()
     if args.list_cameras:
         list_cameras(args.backend)
@@ -402,8 +427,13 @@ def main():
 
     cap = open_camera(args.camera, width, height, args.fps, args.format, args.exposure, args.camera_settings,
                       args.backend)
-    ok, frame = cap.read()
+    grabber = FrameGrabber(cap)
+    first = grabber.read()
+    if first is None:
+        raise SystemExit("Camera stopped delivering frames.")
+    frame, _, seq = first
     if calib_size and (frame.shape[1], frame.shape[0]) != tuple(calib_size):
+        grabber.stop()
         raise SystemExit(f"Camera delivers {frame.shape[1]}x{frame.shape[0]} but the calibration was made at "
                          f"{calib_size[0]}x{calib_size[1]}. Use the same resolution or calibrate again.")
 
@@ -411,63 +441,86 @@ def main():
     if args.log:
         log_file = open(args.log, "w", newline="")
         writer = csv.writer(log_file)
-        writer.writerow(["t_s", "angle_deg", "ball_mm"])
+        writer.writerow(["t_capture_s", "latency_ms", "angle_deg", "ball_mm"])
 
     print(__doc__)
+    if args.no_display:
+        print("Running without a window. Ctrl+C quits.")
     tuning = False
-    t0 = last = time.perf_counter()
-    fps = wait_ms = proc_ms = 0.0
-    proc_start = None
-    while True:
-        t_read = time.perf_counter()
-        if proc_start is not None:   # everything since the last frame arrived: detection, drawing, display
-            proc_ms = 0.9 * proc_ms + 0.1 * (t_read - proc_start) * 1000
-        ok, frame = cap.read()
-        if not ok:
-            print("Camera stopped delivering frames.")
-            break
-        now = time.perf_counter()
-        wait_ms = 0.9 * wait_ms + 0.1 * (now - t_read) * 1000   # time spent waiting for the camera
-        fps = 0.9 * fps + 0.1 / max(now - last, 1e-6)
-        last = proc_start = now
-        if tuning and not (window_open("ball tuning") and read_tuning(tracker)):
-            tuning = False  # closed with the X button; the values set so far are kept
+    t0 = time.perf_counter()
+    fps = latency_ms = 0.0
+    last_done = last_draw = last_print = t0
+    skipped = 0
+    try:
+        while True:
+            got = grabber.read(seq)
+            if got is None:
+                print("Camera stopped delivering frames.")
+                break
+            frame, t_cap, new_seq = got
+            skipped += new_seq - seq - 1       # frames that arrived while we were busy, never processed
+            seq = new_seq
+            if tuning and not (window_open("ball tuning") and read_tuning(tracker)):
+                tuning = False  # closed with the X button; the values set so far are kept
 
-        res = tracker.process(frame)
-        view = tracker.draw(frame, res)
-        # if "camera wait" is the large number, the camera is the limit; if "processing" is, the computer is
-        put_text(view, f"{fps:4.1f} fps  camera wait {wait_ms:3.0f} ms  processing {proc_ms:3.0f} ms",
-                 (view.shape[1] - 470, 30), 0.55)
-        put_text(view, "Z zero  X clear  T tune ball  S save  Q quit", (10, view.shape[0] - 15), 0.5)
-        cv2.imshow("tracker", view)
-        if tuning:
-            cv2.imshow("ball tuning", res["mask"])
-        if writer:
-            writer.writerow([f"{now - t0:.4f}",
-                             "" if res["angle"] is None else f"{res['angle']:.3f}",
-                             "" if res["ball_mm"] is None else f"{res['ball_mm']:.1f}"])
+            res = tracker.process(frame, t_cap)
+            done = time.perf_counter()
+            # latency = from the frame arriving from the camera driver until the result is ready
+            latency_ms = 0.9 * latency_ms + 0.1 * (done - t_cap) * 1000
+            fps = 0.9 * fps + 0.1 / max(done - last_done, 1e-6)
+            last_done = done
+            if writer:
+                writer.writerow([f"{t_cap - t0:.4f}", f"{(done - t_cap) * 1000:.1f}",
+                                 "" if res["angle"] is None else f"{res['angle']:.3f}",
+                                 "" if res["ball_mm"] is None else f"{res['ball_mm']:.1f}"])
+            status = (f"camera {grabber.fps:4.1f} fps  measured {fps:4.1f} fps  "
+                      f"latency {latency_ms:4.1f} ms  skipped {skipped}")
 
-        key = cv2.waitKey(1) & 0xFF
-        if key in (ord("q"), 27) or not window_open("tracker"):
-            break
-        elif key == ord("z") and res["angle_raw"] is not None:
-            tracker.zero_offset = res["angle_raw"]
-            print(f"zero set: {tracker.zero_offset:+.3f} deg (S to keep it)")
-        elif key == ord("x"):
-            tracker.zero_offset = 0.0
-        elif key == ord("s"):
-            save_settings(tracker)
-        elif key == ord("t"):
-            tuning = not tuning
+            if args.no_display:
+                if done - last_print >= 1.0:
+                    ang = "  ---  " if res["angle"] is None else f"{res['angle']:+6.2f}"
+                    ball = "  ---  " if res["ball_mm"] is None else f"{res['ball_mm']:+6.1f}"
+                    print(f"angle {ang} deg  ball {ball} mm  |  {status}")
+                    last_print = done
+                continue
+            if done - last_draw < 1.0 / args.display_fps:
+                continue
+            last_draw = done
+
+            view = tracker.draw(frame, res)
+            put_text(view, status, (10, view.shape[0] - 40), 0.55)
+            put_text(view, "Z zero  X clear  T tune ball  S save  Q quit", (10, view.shape[0] - 15), 0.5)
+            cv2.imshow("tracker", view)
             if tuning:
-                open_tuning(tracker)
-            elif window_open("ball tuning"):
-                cv2.destroyWindow("ball tuning")
+                mask, (mx, my) = res["mask"]
+                full = np.zeros(frame.shape[:2], np.uint8)
+                full[my:my + mask.shape[0], mx:mx + mask.shape[1]] = mask
+                cv2.imshow("ball tuning", full)
+
+            key = cv2.waitKey(1) & 0xFF
+            if key in (ord("q"), 27) or not window_open("tracker"):
+                break
+            elif key == ord("z") and res["angle_raw"] is not None:
+                tracker.zero_offset = res["angle_raw"]
+                print(f"zero set: {tracker.zero_offset:+.3f} deg (S to keep it)")
+            elif key == ord("x"):
+                tracker.zero_offset = 0.0
+            elif key == ord("s"):
+                save_settings(tracker)
+            elif key == ord("t"):
+                tuning = not tuning
+                if tuning:
+                    open_tuning(tracker)
+                elif window_open("ball tuning"):
+                    cv2.destroyWindow("ball tuning")
+    except KeyboardInterrupt:
+        pass
 
     if log_file:
         log_file.close()
-    cap.release()
-    cv2.destroyAllWindows()
+    grabber.stop()
+    if not args.no_display:
+        cv2.destroyAllWindows()
 
 
 if __name__ == "__main__":
