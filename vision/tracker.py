@@ -159,10 +159,13 @@ class BeamTracker:
         self.hold = {i: hold_base_s for i in ids[2:]}
         self.hold.update({i: hold_beam_s for i in ids[:2]})
         self.last = {}        # id -> (corners, time) of the last real detection
+        self.tmpl = {}        # id -> template for sub-pixel tracking (see _track)
+        self.frame_no = 0
+        self.use_tracking = True
         self.geom = None      # averaged plane normal, plane distances and base direction
         self.geom_alpha = 0.03
-        self.angle_filter = CVFilter(0.05, 300.0)      # deg, deg/s^2
-        self.ball_filter = CVFilter(0.5, 2000.0)       # mm, mm/s^2 (ball on 15 deg: about 1800 mm/s^2)
+        self.angle_filter = CVFilter(0.005, 300.0)      # deg, deg/s^2
+        self.ball_filter = CVFilter(0.1, 2000.0)       # mm, mm/s^2 (ball on 15 deg: about 1800 mm/s^2)
         self.angle_noise = RollingStd()
         self.use_filter = True
         self.ball_noise = RollingStd()
@@ -175,6 +178,7 @@ class BeamTracker:
     def reset(self):
         """Forget the last positions (no ROI search, nothing held) and the averaged geometry."""
         self.last.clear()
+        self.tmpl.clear()
         self.geom = None
         self.angle_filter.reset()
         self.ball_filter.reset()
@@ -202,23 +206,173 @@ class BeamTracker:
         if x1 - x0 < 8 or y1 - y0 < 8:
             return None
         roi = gray[y0:y1, x0:x1]
-        scale = max(1.0, min(4.0, 80.0 / side))     # bring the marker to about 80 px
+        # native size first (markers with a thin white border are often lost when enlarged), then enlarged
+        # to about 80 px, then with a contrast boost
+        scale = max(1.0, min(4.0, 80.0 / side))
+        tries = [(roi, 1.0)]
         if scale > 1:
-            roi = cv2.resize(roi, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
-        for img in (roi, self.enhance(roi)):
+            big = cv2.resize(roi, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+            tries.append((big, scale))
+        tries.append((self.enhance(tries[-1][0]), tries[-1][1]))
+        for img, s in tries:
             found = self._find(img)
             if i in found:
-                return found[i] / scale + (x0, y0)
+                return found[i] / s + (x0, y0)
         return None
 
+    # ---------- sub-pixel template tracking ----------
+    # ArUco corners jump between a few pixel positions from frame to frame (0.2-0.3 px on 25-35 px markers),
+    # which is most of the angle noise. Once a marker has been found, a patch of the image around it is kept
+    # as a template and matched in the next frames with ECC image alignment (rotation + shift). That uses every
+    # pixel of the marker, not only its corners: about 0.005 px jitter and well under 1 ms per marker.
+    # The ArUco detector is still used to find markers, to pick them up again, and to check the tracking.
+
+    TRACK_MIN_CC = 0.90         # ECC correlation needed to accept a match (1 = perfect)
+    VERIFY_EVERY = 15           # frames between ArUco checks of a tracked marker (one marker per check)
+    VERIFY_MAX_PX = 1.5         # a tracked centre this far from the ArUco centre: take a new template
+
+    def _make_template(self, gray, i, c):
+        side = np.linalg.norm(c[0] - c[2]) / math.sqrt(2)
+        mg = max(3, int(round(side * 0.35)))          # include the white border and a bit beyond
+        x0, y0 = np.int32(np.floor(c.min(axis=0))) - mg
+        x1, y1 = np.int32(np.ceil(c.max(axis=0))) + mg + 1
+        h, w = gray.shape
+        if x0 < 0 or y0 < 0 or x1 > w or y1 > h:
+            self.tmpl.pop(i, None)
+            return
+        W = np.float32([[1, 0, x0], [0, 1, y0]])
+        self.tmpl[i] = {"img": gray[y0:y1, x0:x1].astype(np.float32), "corners": c - (x0, y0),
+                        "W": W, "W_prev": W.copy(), "sum": c - (x0, y0), "n": 1}
+
+    CORNER_SAMPLES = 100        # ArUco detections averaged into a new template's corners (about 4 s), then fixed
+
+    def _add_corner_sample(self, i, c):
+        """The corners of one ArUco detection carry 0.2-0.3 px of error, and so would a template that simply
+        took them over. Every detection is therefore mapped into the template and averaged in, which makes
+        the template's corner positions (and so the marker centre) as exact as the mean of many detections."""
+        t = self.tmpl[i]
+        if t["n"] >= self.CORNER_SAMPLES:
+            return
+        A = t["W"][:, :2].astype(np.float64)
+        ct = (c - t["W"][:, 2].astype(np.float64)) @ np.linalg.inv(A).T
+        t["sum"] = t["sum"] + ct
+        t["n"] += 1
+        t["corners"] = t["sum"] / t["n"]
+
+    @staticmethod
+    def _apply(W, pts):
+        return pts @ W[:, :2].T.astype(np.float64) + W[:, 2].astype(np.float64)
+
+    def _init_warp(self, i, c):
+        """Warp (rotation + shift) that puts the template's corners onto corners c."""
+        t = self.tmpl[i]
+        M, _ = cv2.estimateAffinePartial2D(np.float32(t["corners"]), np.float32(c))
+        if M is None:
+            return None
+        s = math.hypot(M[0, 0], M[1, 0])
+        M[:, :2] /= s                                   # keep rotation, drop the small scale difference
+        return np.float32(M)
+
+    @staticmethod
+    def _ecc(tmpl, patch, W, iters=30):
+        try:
+            return cv2.findTransformECC(tmpl, patch, W, cv2.MOTION_EUCLIDEAN,
+                                        (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, iters, 1e-4), None, 3)
+        except cv2.error:
+            return 0.0, W
+
+    def _track(self, gray, i, W_init, coarse=False, margin=6):
+        """Align the template of marker i to the image, starting from W_init. Returns corners or None.
+        coarse: first align at half resolution, which catches moves of up to about a marker width."""
+        t = self.tmpl[i]
+        th, tw = t["img"].shape
+        # search window: the template's footprint under W_init plus a margin
+        box = self._apply(W_init, np.array([[0, 0], [tw, 0], [tw, th], [0, th]], np.float64))
+        m = int(margin)
+        x0, y0 = np.int32(np.floor(box.min(axis=0))) - m
+        x1, y1 = np.int32(np.ceil(box.max(axis=0))) + m
+        h, w = gray.shape
+        x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, w), min(y1, h)
+        if x1 - x0 < tw // 2 or y1 - y0 < th // 2:
+            return None
+        patch = gray[y0:y1, x0:x1].astype(np.float32)
+        W = W_init.copy()
+        W[0, 2] -= x0
+        W[1, 2] -= y0
+        if coarse:
+            if "img2" not in t:
+                t["img2"] = cv2.pyrDown(t["img"])
+            Wc = W.copy()
+            Wc[:, 2] /= 2
+            cc, Wc = self._ecc(t["img2"], cv2.pyrDown(patch), Wc)
+            if cc < 0.5:
+                return None
+            W = Wc.copy()
+            W[:, 2] *= 2
+        cc, W = self._ecc(t["img"], patch, W)
+        if cc < self.TRACK_MIN_CC:
+            return None
+        W[0, 2] += x0
+        W[1, 2] += y0
+        corners = self._apply(W, t["corners"])
+        if corners.min() < 0 or corners[:, 0].max() >= w or corners[:, 1].max() >= h:
+            return None
+        t["W_prev"], t["W"] = t["W"], W
+        return corners
+
+    def _predicted_warp(self, i, now):
+        """Last warp moved on by the last frame-to-frame motion (the beam keeps turning)."""
+        t = self.tmpl[i]
+        H = np.vstack([t["W"], [0, 0, 1]]).astype(np.float64)
+        Hp = np.vstack([t["W_prev"], [0, 0, 1]]).astype(np.float64)
+        step = H @ np.linalg.inv(Hp)               # last frame-to-frame rotation + shift
+        return np.float32((step @ H)[:2])
+
+    def _track_marker(self, gray, i, now):
+        """Template tracking with fallbacks for fast moves. Returns corners or None."""
+        t = self.tmpl[i]
+        pred = self._predicted_warp(i, now)
+        move = float(np.linalg.norm(pred[:, 2] - t["W"][:, 2]))
+        c = self._track(gray, i, pred, coarse=move > 4, margin=6 + 0.5 * move)
+        if c is None:
+            c = self._track(gray, i, pred, coarse=True, margin=6 + move)
+        if c is None:
+            c = self._track(gray, i, t["W"], coarse=True, margin=6 + 1.5 * move)
+        return c
+
     def detect(self, frame, now=None):
-        """Find the wanted markers. Each marker gets a 'source': roi (near its last position), full, contrast or held."""
+        """Find the wanted markers. Each marker gets a 'source': track (template tracking), roi (ArUco near its
+        last position), full, contrast or held."""
         now = time.perf_counter() if now is None else now
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
+        self.frame_no += 1
         found = {}
-        # fast path: when every marker was seen a moment ago, search only small windows around them
-        if all(i in self.last and now - self.last[i][1] < 0.2 for i in self.wanted):
+        if self.use_tracking:
             for i in self.wanted:
+                if i in self.tmpl and i in self.last and now - self.last[i][1] < 0.3:
+                    c = self._track_marker(gray, i, now)
+                    if c is not None:
+                        found[i] = (c, "track")
+            # check tracked markers against the ArUco detector: each one in every frame while its template is
+            # still collecting corner samples (the first few seconds), later one marker now and then
+            tracked = sorted(found)
+            checks = [i for i in tracked if self.tmpl[i]["n"] < self.CORNER_SAMPLES]
+            if not checks and tracked and self.frame_no % self.VERIFY_EVERY == 0:
+                checks = [tracked[(self.frame_no // self.VERIFY_EVERY) % len(tracked)]]
+            for check in checks:
+                c = self._find_in_roi(gray, check)
+                if c is not None:
+                    if np.linalg.norm(marker_center(c) - marker_center(found[check][0])) > self.VERIFY_MAX_PX:
+                        self._make_template(gray, check, c)      # tracking went wrong: start again
+                        found[check] = (c, "roi")
+                    else:
+                        self._add_corner_sample(check, c)
+                        t = self.tmpl[check]
+                        found[check] = (self._apply(t["W"], t["corners"]), "track")
+        # fast path: when every missing marker was seen a moment ago, search only small windows around them
+        missing = self.wanted - set(found)
+        if missing and all(i in self.last and now - self.last[i][1] < 0.2 for i in missing):
+            for i in missing:
                 c = self._find_in_roi(gray, i)
                 if c is not None:
                     found[i] = (c, "roi")
@@ -233,6 +387,25 @@ class BeamTracker:
                 c = self._find_in_roi(gray, i)
                 if c is not None:
                     found[i] = (c, "roi")
+        if self.use_tracking:
+            # markers the detector found: snap them to their template (keeps the position consistent with the
+            # tracked frames), or take a first or new template
+            for i, (c, source) in list(found.items()):
+                if source == "track":
+                    continue
+                tracked = None
+                if i in self.tmpl:
+                    W = self._init_warp(i, c)
+                    if W is not None:
+                        tracked = self._track(gray, i, W)
+                        if tracked is not None and np.linalg.norm(
+                                marker_center(tracked) - marker_center(c)) > self.VERIFY_MAX_PX:
+                            tracked = None
+                if tracked is not None:
+                    self.tmpl[i]["W_prev"] = self.tmpl[i]["W"]   # no motion estimate across a gap
+                    found[i] = (tracked, source)
+                else:
+                    self._make_template(gray, i, c)
         for i, (c, _) in found.items():
             self.last[i] = (c, now)
         for i in self.wanted - set(found):           # brief drop-out: keep the last position
@@ -448,7 +621,7 @@ class BeamTracker:
             cv2.circle(view, tuple(np.int32(c)), int(r), (255, 0, 255), 2, cv2.LINE_AA)
 
         # detection status per marker, top right
-        colors = {"full": (0, 255, 0), "contrast": (0, 255, 0), "roi": (0, 255, 255), "held": (0, 165, 255)}
+        colors = {"track": (0, 255, 0), "full": (0, 255, 0), "contrast": (0, 255, 0), "roi": (0, 255, 255), "held": (0, 165, 255)}
         x = view.shape[1] - 230
         for k, i in enumerate((self.id_left, self.id_right, self.id_base_l, self.id_base_r)):
             m = mk.get(i)
@@ -534,11 +707,14 @@ def main():
     ap.add_argument("--hold-beam", type=float, default=0.1,
                     help="seconds an end-cap marker keeps its last position when it is not seen (default 0.1)")
     ap.add_argument("--no-filter", action="store_true", help="show the raw measurements, no Kalman filter")
-    ap.add_argument("--angle-noise", type=float, default=0.05,
-                    help="noise of one raw angle reading in deg (default 0.05): set it to the std shown while "
+    ap.add_argument("--no-tracking", action="store_true",
+                    help="find the markers with the ArUco detector in every frame instead of following them with "
+                         "sub-pixel template tracking (slower and much noisier; for comparison)")
+    ap.add_argument("--angle-noise", type=float, default=0.005,
+                    help="noise of one raw angle reading in deg (default 0.005): set it to the std shown while "
                          "nothing moves. Larger = smoother, slower")
-    ap.add_argument("--ball-noise", type=float, default=0.5,
-                    help="noise of one raw ball reading in mm (default 0.5), like --angle-noise")
+    ap.add_argument("--ball-noise", type=float, default=0.1,
+                    help="noise of one raw ball reading in mm (default 0.1), like --angle-noise")
     ap.add_argument("--angle-accel", type=float, default=300.0,
                     help="largest expected beam acceleration in deg/s^2 (default 300). Larger = follows faster, noisier")
     ap.add_argument("--ball-accel", type=float, default=2000.0,
@@ -594,6 +770,7 @@ def main():
     tracker = BeamTracker(K, dist, args.marker_mm, args.ids, hsv, args.track_mm, args.hold_base, args.hold_beam)
     tracker.zero_offset = settings.get("zero_offset_deg", 0.0)
     tracker.use_filter = not args.no_filter
+    tracker.use_tracking = not args.no_tracking
     tracker.angle_filter = CVFilter(args.angle_noise, args.angle_accel)
     tracker.ball_filter = CVFilter(args.ball_noise, args.ball_accel)
 
