@@ -14,7 +14,7 @@ import cv2  # noqa: E402
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_CAMERA = 1  # external USB webcam; 0 is usually the built-in laptop camera
+DEFAULT_CAMERA = 0
 
 
 BACKENDS = {"dshow": cv2.CAP_DSHOW, "msmf": cv2.CAP_MSMF, "any": cv2.CAP_ANY}
@@ -74,7 +74,7 @@ def list_cameras(backend="auto", max_index=6):
 def add_camera_args(ap):
     """Command-line options for the camera, shared by all scripts."""
     ap.add_argument("--camera", type=int, default=DEFAULT_CAMERA,
-                    help=f"camera index (default {DEFAULT_CAMERA}, the external webcam; 0 is usually the laptop camera)")
+                    help=f"camera index (default {DEFAULT_CAMERA})")
     ap.add_argument("--backend", choices=["auto", "dshow", "msmf", "any"], default="auto",
                     help="capture backend (default auto: on Windows DirectShow, then Media Foundation)")
     ap.add_argument("--list-cameras", action="store_true", help="list the available cameras and exit")

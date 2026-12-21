@@ -64,6 +64,83 @@ def detector_params():
     return p
 
 
+def marker_center(c):
+    """Intersection of the diagonals: the true centre of the square, also under perspective."""
+    p1, p2, p3, p4 = c
+    d1, d2 = p3 - p1, p4 - p2
+    den = d1[0] * d2[1] - d1[1] * d2[0]
+    if abs(den) < 1e-9:
+        return c.mean(axis=0)
+    t = ((p2[0] - p1[0]) * d2[1] - (p2[1] - p1[1]) * d2[0]) / den
+    return p1 + t * d1
+
+
+class CVFilter:
+    """Kalman filter with a constant-velocity model, for one value (angle or ball position).
+
+    meas_std: noise of one raw measurement (what the screen shows as std while nothing moves).
+    accel_std: how hard the real value can accelerate; larger = follows faster, smaller = smoother."""
+
+    def __init__(self, meas_std, accel_std):
+        self.r = meas_std ** 2
+        self.q = accel_std ** 2
+        self.x = None
+        self.t = None
+        self.t_meas = None
+
+    def predict(self, t):
+        if self.x is None:
+            return
+        dt = max(t - self.t, 1e-4)
+        F = np.array([[1, dt], [0, 1]])
+        G = np.array([[0.5 * dt * dt], [dt]])
+        self.x = F @ self.x
+        self.P = F @ self.P @ F.T + G @ G.T * self.q
+        self.t = t
+
+    def update(self, z, t):
+        self.t_meas = t
+        if self.x is None or self.t is None:
+            self.x, self.P, self.t = np.array([z, 0.0]), np.diag([self.r, 1e4]), t
+            return
+        self.predict(t)
+        S = self.P[0, 0] + self.r
+        k = self.P[:, 0] / S
+        self.x = self.x + k * (z - self.x[0])
+        self.P = self.P - np.outer(k, self.P[0, :])
+
+    def reset(self):
+        self.x = None
+        self.t = None
+        self.t_meas = None
+
+    @property
+    def value(self):
+        return None if self.x is None else float(self.x[0])
+
+    @property
+    def rate(self):
+        return None if self.x is None else float(self.x[1])
+
+
+class RollingStd:
+    """Standard deviation of the last n values (the noise while nothing moves)."""
+
+    def __init__(self, n=60):
+        self.buf = []
+        self.n = n
+
+    def add(self, v):
+        if v is None:
+            return
+        self.buf.append(v)
+        del self.buf[:-self.n]
+
+    @property
+    def std(self):
+        return float(np.std(self.buf)) if len(self.buf) >= 10 else None
+
+
 def unit(v):
     n = np.linalg.norm(v)
     return v / n if n > 1e-9 else v
@@ -82,6 +159,13 @@ class BeamTracker:
         self.hold = {i: hold_base_s for i in ids[2:]}
         self.hold.update({i: hold_beam_s for i in ids[:2]})
         self.last = {}        # id -> (corners, time) of the last real detection
+        self.geom = None      # averaged plane normal, plane distances and base direction
+        self.geom_alpha = 0.03
+        self.angle_filter = CVFilter(0.05, 300.0)      # deg, deg/s^2
+        self.ball_filter = CVFilter(0.5, 2000.0)       # mm, mm/s^2 (ball on 15 deg: about 1800 mm/s^2)
+        self.angle_noise = RollingStd()
+        self.use_filter = True
+        self.ball_noise = RollingStd()
         self.clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
         dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
         self.detector = cv2.aruco.ArucoDetector(dictionary, detector_params())
@@ -89,8 +173,11 @@ class BeamTracker:
     # ---------- markers ----------
 
     def reset(self):
-        """Forget the last positions (no ROI search, nothing held)."""
+        """Forget the last positions (no ROI search, nothing held) and the averaged geometry."""
         self.last.clear()
+        self.geom = None
+        self.angle_filter.reset()
+        self.ball_filter.reset()
 
     def enhance(self, gray):
         """Local contrast boost (CLAHE) for dark or unevenly lit markers; the light blur keeps noise down."""
@@ -154,7 +241,7 @@ class BeamTracker:
 
         markers = {}
         for i, (c, source) in found.items():
-            m = {"corners": c, "center_px": c.mean(axis=0), "source": source,
+            m = {"corners": c, "center_px": marker_center(c), "source": source,
                  "age": now - self.last[i][1]}
             if self.K is not None:
                 # a small flat marker has two poses that fit almost equally well (mirror ambiguity);
@@ -188,22 +275,13 @@ class BeamTracker:
             return None, None
         ml, mr, bl, br = (markers[i] for i in need)
         if all("p" in m for m in (ml, mr, bl, br)):
-            # The depth of a single small marker is the noisiest part of its pose. All markers face the
-            # camera in parallel planes, so take the common plane normal from all four and put each
-            # marker centre where its camera ray meets the plane of its group (beam or base).
-            n = unit(sum(m["R"][:, 2] for m in (ml, mr, bl, br)))
-            rays = {i: self.ray(markers[i]["center_px"]) for i in need}
-            def on_plane(group):
-                d = np.mean([np.dot(n, markers[i]["p"]) for i in group])
-                return [rays[i] * d / np.dot(n, rays[i]) for i in group]
-            p_l, p_r = on_plane((self.id_left, self.id_right))
-            p_bl, p_br = on_plane((self.id_base_l, self.id_base_r))
-            x = unit(p_br - p_bl)                            # along the base, left -> right
-            up = unit(np.cross(n, x))                         # in the marker plane, perpendicular to the base
-            if np.dot(up, bl["R"][:, 1] + br["R"][:, 1]) < 0:  # marker y axis = marker top
-                up = -up
+            g = self.update_geometry(markers)
+            # Only the two end-cap centres change from frame to frame. Their image positions are put on
+            # the (averaged) beam plane; everything else comes from the slowly averaged geometry.
+            n = g["n"]
+            p_l, p_r = (self.ray(m["center_px"]) * g["d_beam"] / np.dot(n, self.ray(m["center_px"])) for m in (ml, mr))
             b = p_r - p_l
-            ang = math.degrees(math.atan2(np.dot(b, up), np.dot(b, x)))
+            ang = math.degrees(math.atan2(np.dot(b, g["up"]), np.dot(b, g["x"])))
             return ang, {"p_left": p_l, "p_right": p_r}
         # no calibration: plain angle in the image (only correct if the camera looks straight at the beam)
         bx, by = mr["center_px"] - ml["center_px"]
@@ -211,6 +289,33 @@ class BeamTracker:
         ang = math.degrees(math.atan2(-by, bx) - math.atan2(-sy, sx))
         ang = (ang + 180) % 360 - 180
         return ang, None
+
+    def update_geometry(self, markers):
+        """The camera and the base don't move, and the beam turns in its own plane, so the plane normal,
+        the plane distances and the base direction are constant. They are taken from the noisy
+        per-marker poses but averaged over about the last second, which removes most of the jitter."""
+        ml, mr, bl, br = (markers[i] for i in (self.id_left, self.id_right, self.id_base_l, self.id_base_r))
+        n = unit(sum(m["R"][:, 2] for m in (ml, mr, bl, br)))
+        g = self.geom
+        if g is not None and np.dot(n, g["n"]) < 0:
+            n = -n
+        d_beam = np.mean([np.dot(n, m["p"]) for m in (ml, mr)])
+        d_base = np.mean([np.dot(n, m["p"]) for m in (bl, br)])
+        n_avg = n if g is None else unit(g["n"] + self.geom_alpha * (n - g["n"]))
+        if g is not None:
+            d_beam = g["d_beam"] + self.geom_alpha * (d_beam - g["d_beam"])
+            d_base = g["d_base"] + self.geom_alpha * (d_base - g["d_base"])
+        # base direction from the base marker centres on the averaged base plane
+        p_bl, p_br = (self.ray(m["center_px"]) * d_base / np.dot(n_avg, self.ray(m["center_px"])) for m in (bl, br))
+        x = unit(p_br - p_bl)
+        if g is not None:
+            x = g["x"] + self.geom_alpha * (x - g["x"])
+        x = unit(x - np.dot(x, n_avg) * n_avg)
+        up = unit(np.cross(n_avg, x))
+        if np.dot(up, bl["R"][:, 1] + br["R"][:, 1]) < 0:    # marker y axis = marker top
+            up = -up
+        self.geom = {"n": n_avg, "d_beam": d_beam, "d_base": d_base, "x": x, "up": up}
+        return self.geom
 
     def ray(self, px):
         """Unit direction of the camera ray through an image point."""
@@ -252,7 +357,7 @@ class BeamTracker:
 
     def find_ball(self, frame, markers):
         mask, offset = self.ball_mask(frame, markers)
-        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
         best = None
         for c in contours:
             area = cv2.contourArea(c)
@@ -263,6 +368,9 @@ class BeamTracker:
             if roundness < 0.5:
                 continue
             if best is None or area > best[0]:
+                mo = cv2.moments(c)          # area centroid: sub-pixel, steadier than the enclosing circle
+                if mo["m00"] > 0:
+                    cx, cy = mo["m10"] / mo["m00"], mo["m01"] / mo["m00"]
                 best = (area, (cx, cy), r)
         if best is None:
             return None, (mask, offset)
@@ -301,7 +409,25 @@ class BeamTracker:
         pos = None
         if ball is not None and self.id_left in markers and self.id_right in markers:
             pos = self.ball_position(ball, markers, frame3d)
-        return {"markers": markers, "angle_raw": raw, "angle": angle, "ball": ball, "ball_mm": pos,
+        # filter: update only with fresh measurements (a held end-cap marker is not new information)
+        beam_fresh = all(markers.get(i, {}).get("source") not in (None, "held") for i in (self.id_left, self.id_right))
+        for f, v, noise in ((self.angle_filter, angle, self.angle_noise), (self.ball_filter, pos, self.ball_noise)):
+            if f.t_meas is not None and t_capture - f.t_meas > 0.5:   # lost for a while: start again
+                f.reset()
+            if not self.use_filter:
+                f.x, f.t = (None, None) if v is None else (np.array([v, 0.0]), t_capture)
+                noise.add(v)
+            elif v is not None and beam_fresh:
+                f.update(v, t_capture)
+                noise.add(v)
+            else:
+                f.predict(t_capture)
+        return {"markers": markers, "angle_raw": raw, "angle_meas": angle, "ball_meas": pos, "ball": ball,
+                "angle": self.angle_filter.value if angle is not None else None,
+                "angle_rate": self.angle_filter.rate,
+                "ball_mm": self.ball_filter.value if pos is not None else None,
+                "ball_speed": self.ball_filter.rate,
+                "angle_std": self.angle_noise.std, "ball_std": self.ball_noise.std,
                 "mask": mask, "frame3d": frame3d, "t_capture": t_capture}
 
     def draw(self, frame, res):
@@ -342,9 +468,15 @@ class BeamTracker:
             mode = "3D" if res["frame3d"] is not None else "2D image (no calibration)"
             zero = f"  (zero {self.zero_offset:+.2f})" if self.zero_offset else ""
             put_text(view, f"angle {res['angle']:+6.2f} deg  [{mode}]{zero}", (10, y), 0.8, (0, 255, 0))
+            if res["angle_std"] is not None:
+                put_text(view, f"raw {res['angle_meas']:+6.2f}  std(1 s) {res['angle_std']:.3f} deg",
+                         (430, y), 0.5, (0, 255, 0))
         y += 30
         if res["ball_mm"] is not None:
             put_text(view, f"ball {res['ball_mm']:+6.1f} mm from middle", (10, y), 0.8, (255, 0, 255))
+            if res["ball_std"] is not None:
+                put_text(view, f"raw {res['ball_meas']:+6.1f}  std(1 s) {res['ball_std']:.2f} mm",
+                         (430, y), 0.5, (255, 0, 255))
         else:
             put_text(view, "ball: not found", (10, y), 0.7, (0, 0, 255))
         return view
@@ -401,6 +533,16 @@ def main():
                     help="seconds a base marker keeps its last position when it is not seen (default 2)")
     ap.add_argument("--hold-beam", type=float, default=0.1,
                     help="seconds an end-cap marker keeps its last position when it is not seen (default 0.1)")
+    ap.add_argument("--no-filter", action="store_true", help="show the raw measurements, no Kalman filter")
+    ap.add_argument("--angle-noise", type=float, default=0.05,
+                    help="noise of one raw angle reading in deg (default 0.05): set it to the std shown while "
+                         "nothing moves. Larger = smoother, slower")
+    ap.add_argument("--ball-noise", type=float, default=0.5,
+                    help="noise of one raw ball reading in mm (default 0.5), like --angle-noise")
+    ap.add_argument("--angle-accel", type=float, default=300.0,
+                    help="largest expected beam acceleration in deg/s^2 (default 300). Larger = follows faster, noisier")
+    ap.add_argument("--ball-accel", type=float, default=2000.0,
+                    help="largest expected ball acceleration in mm/s^2 (default 2000, the ball can't exceed ~1800 at 15 deg)")
     ap.add_argument("--log", help="write capture time, latency, angle and ball position to this CSV file")
     ap.add_argument("--display-fps", type=float, default=15,
                     help="how often the window is redrawn (default 15). Drawing costs time; "
@@ -451,12 +593,16 @@ def main():
         print("ball colour from tracker_settings.json (delete it to use the --ball preset)")
     tracker = BeamTracker(K, dist, args.marker_mm, args.ids, hsv, args.track_mm, args.hold_base, args.hold_beam)
     tracker.zero_offset = settings.get("zero_offset_deg", 0.0)
+    tracker.use_filter = not args.no_filter
+    tracker.angle_filter = CVFilter(args.angle_noise, args.angle_accel)
+    tracker.ball_filter = CVFilter(args.ball_noise, args.ball_accel)
 
     log_file = writer = None
     if args.log:
         log_file = open(args.log, "w", newline="")
         writer = csv.writer(log_file)
-        writer.writerow(["t_capture_s", "latency_ms", "angle_deg", "ball_mm"])
+        writer.writerow(["t_capture_s", "latency_ms", "angle_deg", "angle_raw_deg", "angle_rate_dps",
+                         "ball_mm", "ball_raw_mm", "ball_speed_mms"])
 
     print(__doc__)
     if args.no_display:
@@ -485,9 +631,11 @@ def main():
             fps = 0.9 * fps + 0.1 / max(done - last_done, 1e-6)
             last_done = done
             if writer:
+                def f(v, d):
+                    return "" if v is None else f"{v:.{d}f}"
                 writer.writerow([f"{t_cap - t0:.4f}", f"{(done - t_cap) * 1000:.1f}",
-                                 "" if res["angle"] is None else f"{res['angle']:.3f}",
-                                 "" if res["ball_mm"] is None else f"{res['ball_mm']:.1f}"])
+                                 f(res["angle"], 3), f(res["angle_meas"], 3), f(res["angle_rate"], 2),
+                                 f(res["ball_mm"], 2), f(res["ball_meas"], 2), f(res["ball_speed"], 1)])
             sides = [np.linalg.norm(m["corners"][0] - m["corners"][2]) / math.sqrt(2)
                      for m in res["markers"].values()]
             marker_px = float(np.median(sides)) if sides else 0.0
@@ -498,6 +646,10 @@ def main():
                 if done - last_print >= 1.0:
                     ang = "  ---  " if res["angle"] is None else f"{res['angle']:+6.2f}"
                     ball = "  ---  " if res["ball_mm"] is None else f"{res['ball_mm']:+6.1f}"
+                    if res["angle_std"] is not None:
+                        ang += f" (std {res['angle_std']:.3f})"
+                    if res["ball_std"] is not None:
+                        ball += f" (std {res['ball_std']:.2f})"
                     warn = "  (markers below 20 px!)" if 0 < marker_px < 20 else ""
                     print(f"angle {ang} deg  ball {ball} mm  |  {status}{warn}")
                     last_print = done
@@ -522,8 +674,9 @@ def main():
             key = cv2.waitKey(1) & 0xFF
             if key in (ord("q"), 27) or not window_open("tracker"):
                 break
-            elif key == ord("z") and res["angle_raw"] is not None:
-                tracker.zero_offset = res["angle_raw"]
+            elif key == ord("z") and res["angle"] is not None:
+                tracker.zero_offset += res["angle"]   # filtered value: a steadier zero
+                tracker.angle_filter.reset()
                 print(f"zero set: {tracker.zero_offset:+.3f} deg (S to keep it)")
             elif key == ord("x"):
                 tracker.zero_offset = 0.0

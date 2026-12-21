@@ -48,7 +48,7 @@ python calibrate.py
 - Every captured frame is saved in `calib_frames/<date_time>/`. To redo the calculation without capturing again: `python calibrate.py --from-frames calib_frames\<date_time>`.
 - **Q** quits.
 
-Both scripts use camera 1 by default, which is normally the external USB webcam (0 is the built-in laptop camera). `python calibrate.py --list-cameras` shows which cameras exist; pick another one with `--camera 2` and so on. The tracker has to run at the same resolution as the calibration. Moving the camera does not need a new calibration, changing the focus or zoom does.
+Both scripts use camera 0 by default. `python calibrate.py --list-cameras` shows which cameras exist; pick another one with `--camera 2` and so on. The tracker has to run at the same resolution as the calibration. Moving the camera does not need a new calibration, changing the focus or zoom does.
 
 ## 2. Run the tracker
 
@@ -71,6 +71,7 @@ python tracker.py
 - **angle**: beam angle relative to the base in degrees, positive when the right end (ID 1) is higher. It is measured in 3D with the calibration, so the camera may look at the beam from an angle.
 - Level the beam (spirit level, or by eye) and press **Z** to set that as zero, then **S** to save it in `tracker_settings.json`. This takes out small errors in where the markers are glued.
 - **ball**: position in mm from the middle between the end-cap markers, positive toward the right end. The ball is found by colour (`--ball orange` default, or `--ball white`). If it is not found, press **T**: a second window shows the colour mask and has sliders for the HSV range. Move them until only the ball is white, then **S** to save.
+- Noise: the plane of the markers, its distance and the base direction don't change, so they are averaged over about a second; only the two end-cap centres are measured fresh each frame. Angle and ball position then go through a Kalman filter that also gives their rates. Next to each value the screen shows the raw reading and its std over the last second: with nothing moving, that is the noise. Set `--angle-noise` / `--ball-noise` to those numbers; larger values smooth more but react later. `--no-filter` shows the raw readings.
 - `--log run.csv` writes, for every frame, the capture time, the latency, the angle and the ball position.
 - Low delay: the camera is read in a background thread and only the newest frame is processed, so frames are skipped rather than queued. Markers are searched only near their last position, the ball only along the beam. The bottom line shows the camera rate, the measured rate, the latency (frame arrival to result) and the number of skipped frames. The window is redrawn 15 times a second (`--display-fps`); `--no-display` runs without a window and prints a status line every second instead. The delay inside the camera and its driver (and EOS Webcam Utility) comes on top and cannot be seen by the software.
 - `--no-calib` runs without a calibration file. The angle is then measured in the image and is only right when the camera looks straight at the beam.
