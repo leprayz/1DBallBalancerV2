@@ -1,11 +1,12 @@
 """Offline simulation of the balancer, to try controller settings without the hardware.
 
-Models what was measured on the real setup: 25 fps camera, picture 37 ms older than its timestamp,
-6 ms processing, an acceleration-limited stepper, backlash, ball position noise, an unknown level error
-and an unknown ball gain. Runs the same Controller as balance.py.
+The "real" system here has what was measured on the setup: ball gain, rolling and breakaway friction, a
+level that is off, the stepper's acceleration-limited motion, a picture 37 ms older than its timestamp,
+10 ms processing, 20-25 fps with jitter, dropped frames and position noise. It runs control.Controller,
+the same code as balance.py.
 
-    python simulate.py                      default settings, prints error numbers
-    python simulate.py --kp 0.2 --kd 0.08   try other gains (same options as balance.py)
+    python simulate.py                    defaults, prints the numbers
+    python simulate.py --q-pos 3 --r-ang 1.5
 """
 
 import argparse
@@ -13,83 +14,83 @@ import math
 
 import numpy as np
 
-from balance import DEFAULTS, Controller
+from control import DEFAULTS, Controller, StepperModel
 
 
-def simulate(p, seconds=30.0, G_true=95.0, level_true=0.6, x0=120.0, noise=0.1, push_at=(15.0,), push_speed=150.0,
-             cam_delay=0.037, proc=0.006, fps=25.0, backlash=0.15, seed=1, setpoint=lambda t: 0.0):
+def simulate(p, seconds=40.0, G_true=60.0, level_true=0.7, Fc=17.0, Fs=30.0, x0=110.0, noise=0.15,
+             fps=22.0, drop=0.05, cam_delay=0.037, proc=0.010, seed=1, imb=2.6, period=104.0, phase=0.7, steps=((14, 0), (22, 50), (30, -50), (36, 0)),
+             push=(18.0, 120.0)):
     rng = np.random.default_rng(seed)
-    ctl = Controller(p, 0.0)
-    dt = 0.0005
+    real = StepperModel(p["vmax"], p["accel"], 0.0)     # the real beam
+    mirror = StepperModel(p["vmax"], p["accel"], 0.0)   # the controller's copy
+    ctl = Controller(dict(p), mirror)
     x, v = x0, 0.0
-    beam, beam_v = 0.0, 0.0           # stepper angle (deg) and speed
-    real = 0.0                        # beam angle after the backlash
-    target = 0.0
-    hist = []                         # (t, x, beam) for the delayed camera
-    next_frame = 0.0
-    log = []
+    dt = 0.001
     t = 0.0
-    pushes = list(push_at)
+    real.advance(0.0)
+    mirror.advance(0.0)
+    frames = []
+    nxt = 0.0
+    log = []
+    setpoint = 0.0
+    pushed = False
     while t < seconds:
-        # stepper: acceleration-limited motion to the target (like the firmware's planner)
-        err = target - beam
-        vdes = math.copysign(min(p["vmax"], math.sqrt(2 * p["accel"] * abs(err)), abs(err) * 60), err)
-        dv = max(-p["accel"] * dt, min(p["accel"] * dt, vdes - beam_v))
-        beam_v += dv
-        beam += beam_v * dt
-        # ball, with the end caps
-        real = min(beam + backlash / 2, max(beam - backlash / 2, real))
-        a = -G_true * (real - level_true)
-        v += a * dt
-        x += v * dt
-        if abs(x) > 165:
-            x = math.copysign(165, x)
-            v = -0.3 * v
-        if pushes and t >= pushes[0]:
-            v += push_speed
-            pushes.pop(0)
-        hist.append((t, x, real))
+        real.target = mirror.target
+        real.advance(t)
+        th = real.pos
+        a_drive = -G_true * (th - level_true - imb * math.sin(2 * math.pi * x / period + phase))
+        if abs(v) < 0.5 and abs(a_drive) < Fs:          # stuck
+            v = 0.0
+        else:
+            v += (a_drive - Fc * math.copysign(1, v if abs(v) > 0.5 else a_drive)) * dt
+            x += v * dt
+        if abs(x) > 160:
+            x, v = math.copysign(160, x), -0.2 * v
+        if push and not pushed and t >= push[0]:
+            v += push[1]
+            pushed = True
+        # camera: picture at nxt, delivered cam_delay + proc later (+ jitter), some dropped
+        if t >= nxt:
+            if rng.random() > drop:
+                frames.append((nxt, x + rng.normal(0, noise), nxt + cam_delay + proc + abs(rng.normal(0, 0.004))))
+            nxt += 1.0 / fps * (1 + rng.normal(0, 0.08))
+        while frames and frames[0][2] <= t:
+            t_img, meas, _ = frames.pop(0)
+            for ts, sp in steps:
+                if t >= ts:
+                    setpoint = sp
+            ctl.step(t_img, t, meas, setpoint)
+            log.append((t, x, setpoint, ctl.cmd))
         t += dt
-        if t >= next_frame + cam_delay + proc:
-            # the frame taken at next_frame arrives now
-            ti = next_frame
-            k = int(ti / dt)
-            _, xm, bm = hist[min(k, len(hist) - 1)]
-            meas = xm + rng.normal(0, noise)
-            t_cap = ti + cam_delay
-            cmd = ctl.step(t_cap - p["cam_delay"], t, meas, bm, setpoint(t))
-            # backlash: the beam lags the stepper by half the backlash in the direction of motion
-            target = cmd
-            log.append((t, x, cmd, ctl.mode, setpoint(t)))
-            next_frame += 1.0 / fps
-    return np.array([(a, b, c, e) for a, b, c, d, e in log]), [d for *_, d, _ in log]
+    return np.array(log)
 
 
-def report(log, pushes=(15.0,)):
-    t, x, cmd, sp = log.T
-    settle = (t > 8) & (t < pushes[0] if pushes else t > 8)
-    err = x - sp
-    rms = np.sqrt(np.mean(err[settle] ** 2))
-    after = (t > pushes[0]) & (t < pushes[0] + 6) if pushes else t < 0
-    peak = np.abs(err[after]).max() if after.any() else float("nan")
-    ea, ta = np.abs(err[after]), t[after]
-    outside = np.where(ea >= 5)[0]
-    rec = ta[outside[-1]] - pushes[0] if len(outside) else 0.0
-    return rms, peak, rec
+def score(log, steps=((14, 0), (22, 50), (30, -50), (36, 0)), push=18.0):
+    t, x, sp, cmd = log.T
+    e = x - sp
+    hold = (t > 9) & (t < push)
+    rms = math.sqrt(np.mean(e[hold] ** 2))
+    after = (t > push) & (t < steps[1][0])
+    peak = np.abs(e[after]).max()
+    st = []
+    for (t0, s), (t1, _) in zip(steps[1:], list(steps[2:]) + [(t[-1], 0)]):
+        sel = (t > t0) & (t < t1)
+        out = np.where(np.abs(e[sel]) > 5)[0]
+        st.append(t[sel][out[-1]] - t0 if len(out) else 0.0)
+    return rms, peak, st
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for k, v in DEFAULTS.items():
         ap.add_argument(f"--{k.replace('_', '-')}", type=float, default=v)
-    ap.add_argument("--G-true", type=float, default=95.0)
     args = ap.parse_args()
     p = {k: getattr(args, k) for k in DEFAULTS}
-    for G_true in (args.G_true * 0.7, args.G_true, args.G_true * 1.3):
-        log, modes = simulate(p, G_true=G_true)
-        rms, peak, rec = report(log)
-        print(f"ball gain {G_true:5.1f}: hold error rms {rms:5.2f} mm   push 150 mm/s: peak {peak:5.1f} mm, "
-              f"back within 5 mm after {rec:4.2f} s   modes {sorted(set(modes))}")
+    for G_true, Fs in ((45, 30), (60, 30), (75, 30), (60, 50)):
+        log = simulate(p, G_true=G_true, Fs=Fs)
+        rms, peak, st = score(log)
+        print(f"ball gain {G_true}, breakaway {Fs}: hold rms {rms:5.2f} mm, push 120 mm/s peak {peak:5.1f} mm, "
+              f"setpoint steps settle (within 5 mm) in {', '.join(f'{s:.1f}' for s in st)} s")
 
 
 if __name__ == "__main__":

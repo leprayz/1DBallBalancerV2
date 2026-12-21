@@ -165,6 +165,7 @@ class BeamTracker:
         self.geom = None      # averaged plane normal, plane distances and base direction
         self.beam_len = None  # mm between the end-cap marker centres
         self.pivot = None     # beam pivot model, see learn_pivot
+        self.ext_angle = None # beam angle from outside (the stepper) for this frame
         self.piv_A = np.zeros((6, 6))
         self.piv_b = np.zeros(6)
         self.piv_angles = []
@@ -346,9 +347,51 @@ class BeamTracker:
         step = H @ np.linalg.inv(Hp)               # last frame-to-frame rotation + shift
         return np.float32((step @ H)[:2])
 
+    def _plane_to_px(self, q):
+        """Point (u along the base, w up) in the beam plane -> image pixel."""
+        g = self.geom
+        p3 = q[0] * g["x"] + q[1] * g["up"] + g["d_beam"] * g["n"]
+        px, _ = cv2.projectPoints(p3.reshape(1, 3), np.zeros(3), np.zeros(3), self.K, self.dist)
+        return px.reshape(2)
+
+    def _model_warp(self, i):
+        """Where an end-cap template should be now, from the beam angle the stepper reports: the marker turns
+        about the beam pivot. This follows fast beam moves that frame-to-frame prediction cannot."""
+        t = self.tmpl[i]
+        if (self.ext_angle is None or self.pivot is None or self.geom is None or "ang" not in t
+                or i not in (self.id_left, self.id_right)):
+            return None
+        a = self.pivot["aL" if i == self.id_left else "aR"]
+        def center(deg):
+            th = math.radians(deg)
+            R = np.array([[math.cos(th), -math.sin(th)], [math.sin(th), math.cos(th)]])
+            return self._plane_to_px(self.pivot["P"] + R @ a)
+        d_ang = self.ext_angle - t["ang"]
+        if abs(d_ang) < 0.05:
+            return None
+        c_old, c_new = center(t["ang"]), center(self.ext_angle)
+        ct = t["corners"].mean(axis=0)
+        H = np.vstack([t["W"], [0, 0, 1]]).astype(np.float64)
+        # rotate about the marker centre (image y points down, so a positive beam angle turns it clockwise)
+        cur = self._apply(t["W"], ct.reshape(1, 2)).ravel()
+        r = math.radians(-d_ang)
+        Rm = np.array([[math.cos(r), -math.sin(r), 0], [math.sin(r), math.cos(r), 0], [0, 0, 1]])
+        T1 = np.array([[1, 0, -cur[0]], [0, 1, -cur[1]], [0, 0, 1]])
+        T2 = np.array([[1, 0, cur[0] + (c_new - c_old)[0]], [0, 1, cur[1] + (c_new - c_old)[1]], [0, 0, 1]])
+        return np.float32((T2 @ Rm @ T1 @ H)[:2])
+
     def _track_marker(self, gray, i, now):
         """Template tracking with fallbacks for fast moves. Returns corners or None."""
         t = self.tmpl[i]
+        model = self._model_warp(i)
+        if model is not None:
+            move = float(np.linalg.norm(model[:, 2] - t["W"][:, 2]))
+            c = self._track(gray, i, model, coarse=False, margin=8)
+            if c is None:
+                c = self._track(gray, i, model, coarse=True, margin=10)
+            if c is not None:
+                t["ang"] = self.ext_angle
+                return c
         pred = self._predicted_warp(i, now)
         move = float(np.linalg.norm(pred[:, 2] - t["W"][:, 2]))
         c = self._track(gray, i, pred, coarse=move > 4, margin=6 + 0.5 * move)
@@ -356,6 +399,8 @@ class BeamTracker:
             c = self._track(gray, i, pred, coarse=True, margin=6 + move)
         if c is None:
             c = self._track(gray, i, t["W"], coarse=True, margin=6 + 1.5 * move)
+        if c is not None and self.ext_angle is not None:
+            t["ang"] = self.ext_angle
         return c
 
     def detect(self, frame, now=None):
@@ -367,7 +412,8 @@ class BeamTracker:
         found = {}
         if self.use_tracking:
             for i in self.wanted:
-                if i in self.tmpl and i in self.last and now - self.last[i][1] < 1.0:
+                keep = 5.0 if (self.ext_angle is not None and self.pivot is not None) else 1.0
+                if i in self.tmpl and i in self.last and now - self.last[i][1] < keep:
                     c = self._track_marker(gray, i, now)
                     if c is not None:
                         found[i] = (c, "track")
@@ -394,10 +440,14 @@ class BeamTracker:
                 c = self._find_in_roi(gray, i)
                 if c is not None:
                     found[i] = (c, "roi")
-        if len(found) < len(self.wanted):            # whole image
+        # whole-image searches cost 30-100 ms: while tracking, do them only now and then so a lost marker
+        # does not make every frame late
+        busy = self.use_tracking and bool(self.tmpl)
+        if len(found) < len(self.wanted) and (not busy or self.frame_no % 3 == 0):        # whole image
             for i, c in self._find(gray).items():
                 found.setdefault(i, (c, "full"))
-        if len(found) < len(self.wanted):            # second pass on a contrast-enhanced image
+        if len(found) < len(self.wanted) and (not busy or self.frame_no % 12 == 0):
+            # second pass on a contrast-enhanced image
             for i, c in self._find(self.enhance(gray)).items():
                 found.setdefault(i, (c, "contrast"))
         for i in self.wanted - set(found):           # third pass around the last known position
@@ -674,6 +724,7 @@ class BeamTracker:
     def process(self, frame, t_capture=None, ext_angle=None):
         """Everything for one frame. t_capture: time.perf_counter() when the frame arrived."""
         t_capture = time.perf_counter() if t_capture is None else t_capture
+        self.ext_angle = ext_angle
         markers = self.detect(frame, t_capture)
         raw, frame3d = self.beam_angle(markers, ext_angle)
         angle = None if raw is None else raw - self.zero_offset
