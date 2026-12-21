@@ -22,7 +22,7 @@ import time
 import cv2
 import numpy as np
 
-from common import DEFAULT_CALIB, HERE, load_calibration, open_camera, put_text
+from common import DEFAULT_CALIB, DEFAULT_CAMERA, list_cameras, HERE, load_calibration, open_camera, put_text
 
 SETTINGS_FILE = HERE / "tracker_settings.json"
 
@@ -267,7 +267,9 @@ def read_tuning(tracker):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--camera", type=int, default=0, help="camera index (default 0)")
+    ap.add_argument("--camera", type=int, default=DEFAULT_CAMERA,
+                    help=f"camera index (default {DEFAULT_CAMERA}, the external webcam; 0 is usually the laptop camera)")
+    ap.add_argument("--list-cameras", action="store_true", help="list the available cameras and exit")
     ap.add_argument("--width", type=int, help="frame width (default: size from the calibration)")
     ap.add_argument("--height", type=int, help="frame height (default: size from the calibration)")
     ap.add_argument("--calib", default=str(DEFAULT_CALIB), help="calibration file from calibrate.py")
@@ -278,6 +280,9 @@ def main():
     ap.add_argument("--track-mm", type=float, default=330.0, help="track length, only used without calibration")
     ap.add_argument("--log", help="write time, angle and ball position to this CSV file")
     args = ap.parse_args()
+    if args.list_cameras:
+        list_cameras()
+        return
 
     K = dist = None
     calib_size = None

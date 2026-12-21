@@ -9,16 +9,39 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_CALIB = HERE / "camera_calib.json"
+DEFAULT_CAMERA = 1  # external USB webcam; 0 is usually the built-in laptop camera
 
 
-def open_camera(index=0, width=None, height=None, fps=None):
+def _backend():
+    return cv2.CAP_DSHOW if sys.platform.startswith("win") else cv2.CAP_ANY
+
+
+def list_cameras(max_index=6):
+    """Try camera indices 0..max_index-1 and print the ones that deliver frames."""
+    print("Looking for cameras ...")
+    cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_ERROR)  # no warnings for missing indices
+    found = 0
+    for i in range(max_index):
+        cap = cv2.VideoCapture(i, _backend())
+        ok = cap.isOpened() and cap.read()[0]
+        if ok:
+            w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+            h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+            print(f"  camera {i}: {w}x{h}")
+            found += 1
+        cap.release()
+    if not found:
+        print("  no camera found")
+    print("Use --camera <number>. To see which one is which, start a script with each number.")
+
+
+def open_camera(index=DEFAULT_CAMERA, width=None, height=None, fps=None):
     """Open a webcam. On Windows DirectShow is used, which opens much faster than the default backend."""
-    backend = cv2.CAP_DSHOW if sys.platform.startswith("win") else cv2.CAP_ANY
-    cap = cv2.VideoCapture(index, backend)
+    cap = cv2.VideoCapture(index, _backend())
     if not cap.isOpened():
         cap = cv2.VideoCapture(index)
     if not cap.isOpened():
-        raise SystemExit(f"Could not open camera {index}. Try another --camera index (0, 1, 2 ...).")
+        raise SystemExit(f"Could not open camera {index}. Run with --list-cameras to see which exist.")
     if width and height:
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)

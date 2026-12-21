@@ -28,7 +28,7 @@ python calibrate.py
 - Press **C** to calibrate. The result goes to `camera_calib.json`. An RMS error below about 0.5 px is good, above 1 px something is wrong (square size, bent board, blur).
 - **Q** quits.
 
-Other camera: `--camera 1`. Other resolution: `--width 640 --height 480`. The tracker has to run at the same resolution as the calibration, so calibrate again if you change it. Moving the camera does not need a new calibration, changing the focus or zoom does.
+Both scripts use camera 1 by default, which is normally the external USB webcam (0 is the built-in laptop camera). `python calibrate.py --list-cameras` shows which cameras exist; pick another one with `--camera 2` and so on. Other resolution: `--width 640 --height 480`. The tracker has to run at the same resolution as the calibration, so calibrate again if you change it. Moving the camera does not need a new calibration, changing the focus or zoom does.
 
 ## 2. Run the tracker
 

@@ -15,7 +15,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from common import DEFAULT_CALIB, open_camera, put_text, save_calibration
+from common import DEFAULT_CALIB, DEFAULT_CAMERA, list_cameras, open_camera, put_text, save_calibration
 
 MIN_FRAMES = 10
 
@@ -58,7 +58,9 @@ def calibrate(obj_points, img_points, image_size):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--camera", type=int, default=0, help="camera index (default 0)")
+    ap.add_argument("--camera", type=int, default=DEFAULT_CAMERA,
+                    help=f"camera index (default {DEFAULT_CAMERA}, the external webcam; 0 is usually the laptop camera)")
+    ap.add_argument("--list-cameras", action="store_true", help="list the available cameras and exit")
     ap.add_argument("--width", type=int, default=1280, help="requested frame width")
     ap.add_argument("--height", type=int, default=720, help="requested frame height")
     ap.add_argument("--cols", type=int, default=9, help="inner corners along the long side (default 9)")
@@ -67,6 +69,9 @@ def main():
     ap.add_argument("--out", default=str(DEFAULT_CALIB), help="output file")
     ap.add_argument("--save-frames", action="store_true", help="also save the captured frames to calib_frames/")
     args = ap.parse_args()
+    if args.list_cameras:
+        list_cameras()
+        return
 
     pattern = (args.cols, args.rows)
     obj = board_points(args.cols, args.rows, args.square)
