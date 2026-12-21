@@ -1,8 +1,8 @@
 """Offline simulation of the balancer, to try controller settings without the hardware.
 
 The "real" system here has what was measured on the setup: ball gain, rolling and breakaway friction, a
-level that is off, the stepper's acceleration-limited motion, a picture 37 ms older than its timestamp,
-10 ms processing, 20-25 fps with jitter, dropped frames and position noise. It runs control.Controller,
+level that is off, the stepper's acceleration-limited motion, a picture 50 ms older than its timestamp,
+10 ms processing, about 23 fps with jitter, dropped frames and position noise. It runs control.Controller,
 the same code as balance.py.
 
     python simulate.py                    defaults, prints the numbers
@@ -19,9 +19,9 @@ from autotune import AutoTuner
 from control import DEFAULTS, Controller, StepperModel
 
 
-def simulate(p, seconds=40.0, G_true=60.0, level_true=0.7, Fc=17.0, Fs=30.0, x0=110.0, noise=0.15,
-             fps=22.0, drop=0.05, cam_delay=0.037, proc=0.010, seed=1, imb=1.34, period=104.0, phase=0.7, steps=((14, 0), (22, 50), (30, -50), (36, 0)),
-             push=(18.0, 120.0), tune=False):
+def simulate(p, seconds=40.0, G_true=91.0, level_true=-1.9, Fc=15.0, Fs=20.0, x0=110.0, noise=0.15,
+             fps=23.0, drop=0.02, cam_delay=0.05, proc=0.010, seed=1, imb=2.2, period=100.0, phase=-3.0,
+             steps=((14, 0), (22, 50), (30, -50), (36, 0)), push=(18.0, 120.0), tune=False):
     """tune: run the auto-tuner instead of the setpoint steps; returns the tuner."""
     rng = np.random.default_rng(seed)
     real = StepperModel(p["vmax"], p["accel"], 0.0)     # the real beam
@@ -102,7 +102,7 @@ def main():
         tuner = simulate(p, seconds=1200, push=None, tune=True)
         print(f"{tuner.message} ({tuner.trial} trials, {tuner.seconds / 60:.1f} min)")
         return
-    for G_true, Fs in ((45, 30), (60, 30), (75, 30), (60, 50)):
+    for G_true, Fs in ((91, 20), (75, 20), (105, 20), (91, 45)):
         log = simulate(p, G_true=G_true, Fs=Fs)
         rms, peak, st = score(log)
         print(f"ball gain {G_true}, breakaway {Fs}: hold rms {rms:5.2f} mm, push 120 mm/s peak {peak:5.1f} mm, "

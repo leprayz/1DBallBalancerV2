@@ -132,7 +132,7 @@ Any control stops it and brings the old gains back. The same happens if the ball
 
 - **Beam angle without delay.** The firmware's motion planner is mirrored on the laptop, so the beam angle is known for every instant, past and near future, without waiting for the camera. The position the board reports keeps the mirror honest.
 - **Estimator.** Each picture carries the time it was taken. A Kalman filter moves a model of the ball (acceleration, rolling friction, level) along the beam angles up to that time, so late or dropped pictures are just longer steps.
-- **Uneven ball.** The angle at which a table tennis ball stays still changes slightly as it turns, and repeats every 104 mm (one turn on the rails). The filter finds this pattern by itself within a few seconds of balancing and compensates it.
+- **Uneven ball.** The angle at which a table tennis ball stays still changes slightly as it turns, and repeats about every 100 mm (one turn on the rails). The filter finds this pattern by itself within a few seconds of balancing and compensates it.
 - **Controller.** The state is predicted to the moment the beam will react (about 0.12 s ahead). A PID acts on that prediction and follows a smoothed setpoint with acceleration feed-forward, friction compensation and anti-windup. The tilt stays within +-4.5 degrees of level.
 
 ## Files

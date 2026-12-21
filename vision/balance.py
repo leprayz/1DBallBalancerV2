@@ -67,6 +67,7 @@ def main():
     for k in DEFAULTS:
         if getattr(args, k) is not None:
             p[k] = getattr(args, k)
+    p["ref_tau"] = max(p["ref_tau"], 0.3)       # the beam cannot follow a faster setpoint, the ball would overshoot
     scale, offset = cal["scale"], cal["offset_deg"]
     print("parameters:", ", ".join(f"{k} {v:g}" for k, v in p.items()))
 

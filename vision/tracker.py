@@ -161,6 +161,7 @@ class BeamTracker:
         self.hold.update({i: hold_beam_s for i in ids[:2]})
         self.last = {}        # id -> (corners, time) of the last real detection
         self.tmpl = {}        # id -> template for sub-pixel tracking (see _track)
+        self.unseen = {}      # id -> detector checks in a row that did not find a tracked marker
         self.frame_no = 0
         self.use_tracking = True
         self.geom = None      # averaged plane normal, plane distances and base direction
@@ -426,6 +427,11 @@ class BeamTracker:
                 checks = [tracked[(self.frame_no // self.VERIFY_EVERY) % len(tracked)]]
             for check in checks:
                 c = self._find_in_roi(gray, check)
+                self.unseen[check] = 0 if c is not None else self.unseen.get(check, 0) + 1
+                if c is None and self.unseen[check] % 25 == 3:
+                    # tracked, but the detector sees no marker there: maybe the template sits on something
+                    # else. Look for the marker in the whole picture.
+                    c = self._find(gray).get(check)
                 if c is not None:
                     if np.linalg.norm(marker_center(c) - marker_center(found[check][0])) > self.VERIFY_MAX_PX:
                         self._make_template(gray, check, c)      # tracking went wrong: start again

@@ -1,7 +1,7 @@
 """Physics model, state estimator and controller for the ball balancer (no camera or serial code here).
 
 Ball on the beam:   x'' = -G * (theta - L(x)) - Fc * sign(x') - d * x'
-  G      ball acceleration per degree of tilt (5/7 g sin(theta) for a solid ball rolling on a flat surface,
+  G      ball acceleration per degree of tilt (3/5 g sin(theta) for a hollow ball rolling on a flat surface,
          less on two rails; fitted from runs)
   L(x)   the beam angle at which the ball stays put (level). No ball is perfectly even, so L changes a little
          as it turns; the estimator finds that out by itself while balancing
@@ -105,7 +105,7 @@ class BallEstimator:
     """Extended Kalman filter on [position mm, speed mm/s, level error mm/s^2, ball pattern a, b (deg)].
 
     A ball is never perfectly even (seam, dent, centre of mass), so the beam angle at which it stays still
-    changes as it turns, and repeats after one turn (about every 104 mm of travel on the two rails):
+    changes as it turns, and repeats after one turn (about every 100 mm of travel on the two rails):
     level(x) = level + error + a*sin(2 pi x / C) + b*cos(2 pi x / C). The filter learns the error, a and b
     from the way the ball moves, starting from "no pattern" whenever the ball was put back on the beam.
     Between pictures the ball is integrated with the beam-angle history from the stepper model (5 ms steps)."""
@@ -314,26 +314,26 @@ class Controller:
 
 DEFAULTS = {
     # identified from the logged runs on this setup
-    "G": 60.0,             # mm/s^2 per degree
-    "Fc": 12.0,            # mm/s^2 rolling (Coulomb) friction, about 0.3 deg
-    "Fs": 12.0,            # mm/s^2 breakaway friction at rest
+    "G": 92.0,             # mm/s^2 per degree (hollow ball: 3/5 g, a bit less because it sits between the rails)
+    "Fc": 15.0,            # mm/s^2 rolling (Coulomb) friction, about 0.15 deg
+    "Fs": 15.0,            # mm/s^2 breakaway friction at rest
     "damp": 0.0,           # 1/s viscous friction
     "level": 0.0,          # deg, beam angle at which the ball stays put (camera frame); learned
     "ref_tau": 0.45,       # s, how quickly the reference follows a new setpoint
-    "cam_delay": 0.037,    # s from the picture to its timestamp
+    "cam_delay": 0.05,     # s from the picture to its timestamp
     "act_delay": 0.12,     # s the beam takes to get most of the way to a new command
     # estimator
     "meas_std": 0.3,       # mm, ball position noise
-    "accel_noise": 150.0,  # mm/s^2, unmodelled acceleration
+    "accel_noise": 300.0,  # mm/s^2, unmodelled acceleration
     "bias_std": 6.0,       # mm/s^2 per sqrt(s), how fast the level error may change
     "bias_range": 5.0,     # deg, largest level error
-    "ball_period": 104.0,  # mm the ball rolls per turn on the rails (2 pi x effective rolling radius)
+    "ball_period": 100.0,  # mm the ball rolls per turn on the rails (2 pi x effective rolling radius)
     "imb_init": 1.5,       # deg, how large the ball's level pattern may be (uncertainty when it is put on)
     "imb_std": 0.02,       # deg per sqrt(s), how fast it may change
     "imb_max": 4.0,        # deg, largest imbalance
     # PID gains on the predicted ball state. Tuned in simulate.py with the
     # measured model, then live: deg per mm, deg per mm/s, deg per mm*s
-    "kp": 0.116, "kd": 0.063, "ki": 0.027,
+    "kp": 0.174, "kd": 0.057, "ki": 0.042,
     # limits
     "limit": 4.5,          # deg around level (more launches the ball off the end)
     "err_clip": 80.0,      # mm

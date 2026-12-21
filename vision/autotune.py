@@ -37,7 +37,7 @@ TUNE_REF_TAU, TUNE_LIMIT = 0.45, 4.5
 # Allowed range of (speed 1/s, damping, integral). The camera delay and the beam's reaction time leave no
 # margin for more speed, and with less damping a run can look good and still start to swing at the next bump.
 SHAPE_MIN = (1.5, 0.5, 0.04)
-SHAPE_MAX = (4.5, 1.3, 0.45)
+SHAPE_MAX = (5.5, 1.3, 0.45)
 
 
 class Surface:
@@ -249,8 +249,8 @@ class AutoTuner:
         return sp
 
     def _cost(self):
-        """mm: error while following + error while holding + a little for a twitchy beam."""
+        """mm: error while following + twice the error while holding + a little for a twitchy beam."""
         if len(self.track) < 40 or len(self.hold) < 15:
             return math.inf
         rms = lambda v: math.sqrt(float(np.mean(np.square(v))))
-        return rms(self.track) + rms(self.hold) + 2.0 * rms(np.diff(self.tilt))
+        return rms(self.track) + 2.0 * rms(self.hold) + 2.0 * rms(np.diff(self.tilt))

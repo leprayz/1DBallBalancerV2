@@ -70,7 +70,7 @@ class Dashboard:
             Slider("P", "kp", 0.03, 0.6, "{:.3f}", log=True),
             Slider("I", "ki", 0.0, 0.25, "{:.3f}"),
             Slider("D", "kd", 0.01, 0.25, "{:.3f}", log=True),
-            Slider("setpoint smoothing", "ref_tau", 0.1, 1.5, "{:.2f} s"),
+            Slider("setpoint smoothing", "ref_tau", 0.3, 1.5, "{:.2f} s"),
             Slider("max tilt", "limit", 2.0, 10.0, "{:.1f} deg"),
         ]
         self.sp_slider = Slider("setpoint", "setpoint", -120.0, 120.0, "{:+.0f} mm")
