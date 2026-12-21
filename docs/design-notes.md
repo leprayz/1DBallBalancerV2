@@ -31,9 +31,9 @@ All parts were checked so they print without support:
 - every overhang is 45 degrees or less, or a short bridge supported on both sides
 - no nuts, no inserts: M3 screws cut their thread into 2.7 mm pilot holes
 
-## Sensing (planned)
+## Sensing and control
 
-Webcam beside the track, looking at the beam from the front. ArUco markers on the end caps give the beam position and angle in every frame, two more on the base give the horizontal reference. The camera doesn't need a fixed mount because of that. The laptop runs the image processing and the controller and sends the target angle to the board over USB.
+Webcam beside the track, looking at the beam from the front. ArUco markers on the end caps give the beam position and angle in every frame, two more on the base give the horizontal reference. The camera doesn't need a fixed mount because of that. The laptop runs the image processing and the controller and sends the target angle to the board over USB. How the controller works is described in [vision/README.md](../vision/README.md#how-it-works).
 
 ## Parameters
 

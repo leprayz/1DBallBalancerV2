@@ -8,7 +8,6 @@ import ctypes
 import math
 import sys
 import threading
-import time
 
 import cv2
 import numpy as np
