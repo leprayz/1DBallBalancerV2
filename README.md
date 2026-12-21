@@ -4,14 +4,14 @@ A ball-on-beam balancer: a stepper motor tilts a two-rod track to keep a table t
 
 ![Beam tilting while the ball rolls](docs/images/tilt.gif)
 
-**Status:** CAD is finished, nothing is printed yet. Firmware and camera tracking come next.
+**Status:** CAD is finished. Stepper test firmware and camera tracking scripts are in progress.
 
 ## Overview
 
 - NEMA 17 stepper drives the beam through an open GT2 belt at 3:1, so there is no servo backlash and the angle is linear
 - Track made of two 4 mm anodised aluminium rods, 400 mm long, tilting +-15 degrees
 - MKS Gen L control board (ATmega2560) from the Sidewinder
-- Ball position from a webcam (OpenCV, ArUco markers on the end caps) - planned
+- Ball position and beam angle from a webcam (OpenCV, ArUco markers on the end caps and the base), see [vision/](vision/README.md)
 - Base plate printed in PETG, all other parts in PLA, everything prints without support
 - Only a few standard parts to buy (aluminium rod, M8 bolt, screws), the rest is reused
 
@@ -50,6 +50,7 @@ All pictures are renders from the Inventor model. Orange = PLA, dark grey = PETG
 | `*.ipt` | printed parts, each rebuilt from its parameters by the iLogic rule `Aufbau` |
 | `Kaufteile/` | simplified models of the bought and reused parts |
 | `docs/` | documentation and pictures |
+| `vision/` | camera calibration and live beam/ball tracker (Python, OpenCV) |
 
 ## Changes from V1
 
@@ -65,4 +66,4 @@ All pictures are renders from the Inventor model. Orange = PLA, dark grey = PETG
 
 - The board hole pattern (102 x 76 mm) comes from a third-party manual, not from measuring my board.
 - Fits are untested. Print one end cap and one spacer first, see [printing.md](docs/printing.md).
-- No firmware, camera calibration or controller yet.
+- No controller yet.

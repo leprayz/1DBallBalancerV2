@@ -1,0 +1,6 @@
+# machine-specific results
+camera_calib.json
+tracker_settings.json
+*.csv
+calib_frames/
+__pycache__/

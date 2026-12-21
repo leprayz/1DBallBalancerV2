@@ -1,0 +1,64 @@
+# Vision
+
+Python scripts for the webcam: camera calibration and a live tracker for the beam angle and the ball position.
+
+## Setup (Windows)
+
+Python 3.10 or newer. In a terminal in this folder:
+
+```
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+If OpenCV was installed before, `pip uninstall opencv-python` first, so only one OpenCV package is installed.
+
+## 1. Calibrate the camera
+
+Printed checkerboard: 7 x 10 squares of 25 mm, that is 9 x 6 inner corners (the defaults). Glue it to something flat.
+
+```
+python calibrate.py
+```
+
+- The corners turn coloured when the board is found. Press **SPACE** to keep the frame.
+- Collect 15 to 25 frames: board tilted in different directions, near and far, in all corners of the image. The blue outlines show where you already have frames.
+- Hold the board still while capturing, motion blur spoils the result. **U** removes the last frame.
+- Press **C** to calibrate. The result goes to `camera_calib.json`. An RMS error below about 0.5 px is good, above 1 px something is wrong (square size, bent board, blur).
+- **Q** quits.
+
+Other camera: `--camera 1`. Other resolution: `--width 640 --height 480`. The tracker has to run at the same resolution as the calibration, so calibrate again if you change it. Moving the camera does not need a new calibration, changing the focus or zoom does.
+
+## 2. Run the tracker
+
+ArUco markers, dictionary DICT_4X4_50, 20 mm black square, printed upright and facing the camera:
+
+| ID | Place |
+|---|---|
+| 0 | left end cap |
+| 1 | right end cap |
+| 2 | base, left |
+| 3 | base, right |
+
+```
+python tracker.py
+```
+
+- **angle**: beam angle relative to the base in degrees, positive when the right end (ID 1) is higher. It is measured in 3D with the calibration, so the camera may look at the beam from an angle.
+- Level the beam (spirit level, or by eye) and press **Z** to set that as zero, then **S** to save it in `tracker_settings.json`. This takes out small errors in where the markers are glued.
+- **ball**: position in mm from the middle between the end-cap markers, positive toward the right end. The ball is found by colour (`--ball orange` default, or `--ball white`). If it is not found, press **T**: a second window shows the colour mask and has sliders for the HSV range. Move them until only the ball is white, then **S** to save.
+- `--log run.csv` writes time, angle and ball position for every frame.
+- `--no-calib` runs without a calibration file. The angle is then measured in the image and is only right when the camera looks straight at the beam.
+
+All options: `python tracker.py --help`.
+
+## Files
+
+| File | Content |
+|---|---|
+| `calibrate.py` | checkerboard calibration from the live camera |
+| `tracker.py` | marker detection, beam angle, ball position |
+| `common.py` | opening the camera, reading and writing the calibration |
+| `camera_calib.json` | calibration result (not in git, it belongs to one camera) |
+| `tracker_settings.json` | zero offset and ball colour (not in git) |
