@@ -32,6 +32,8 @@ TRIALS = 16                   # trials of the search
 STEP = 0.35                   # largest distance to gains that worked, as a part of the allowed range
 FINAL_PAIRS = 3               # new against original, alternately
 FINAL_MARGIN = 0.05
+# Fixed while tuning, whatever the sliders say: smoothing of the setpoint (s) and largest tilt (deg)
+TUNE_REF_TAU, TUNE_LIMIT = 0.45, 4.5
 # Allowed range of (speed 1/s, damping, integral). The camera delay and the beam's reaction time leave no
 # margin for more speed, and with less damping a run can look good and still start to swing at the next bump.
 SHAPE_MIN = (1.5, 0.5, 0.04)
@@ -75,6 +77,8 @@ class AutoTuner:
         self.ctl = ctl
         self.start = (ctl.kp, ctl.kd, ctl.ki)
         self.best = self.start
+        self.saved = {k: ctl.p[k] for k in ("ref_tau", "limit")}
+        ctl.p["ref_tau"], ctl.p["limit"] = TUNE_REF_TAU, min(TUNE_LIMIT, ctl.p["limit"])
         self.trial = 0
         self.fails = 0
         self.done = False
@@ -171,6 +175,7 @@ class AutoTuner:
 
     def _finish(self, now, message):
         self._apply(self.best if self.accepted else self.start)
+        self.ctl.p.update(self.saved)
         self.done, self.message = True, message
 
     def cancel(self, now, why="stopped"):

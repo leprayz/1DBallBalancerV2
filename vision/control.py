@@ -326,7 +326,7 @@ DEFAULTS = {
     "meas_std": 0.3,       # mm, ball position noise
     "accel_noise": 150.0,  # mm/s^2, unmodelled acceleration
     "bias_std": 6.0,       # mm/s^2 per sqrt(s), how fast the level error may change
-    "bias_range": 8.0,     # deg, largest level error
+    "bias_range": 5.0,     # deg, largest level error
     "ball_period": 104.0,  # mm the ball rolls per turn on the rails (2 pi x effective rolling radius)
     "imb_init": 1.5,       # deg, how large the ball's level pattern may be (uncertainty when it is put on)
     "imb_std": 0.02,       # deg per sqrt(s), how fast it may change
