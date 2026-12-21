@@ -99,22 +99,54 @@ And balance:
 python balance.py --port COM6
 ```
 
-The dashboard shows the camera with the beam, the ball, the setpoint and the predicted ball position; live plots of ball position / setpoint and commanded / measured beam angle; the error rms over the last 10 s, frame rate and delay. Click on the beam (or drag the setpoint slider) to move the ball. Buttons: Pause (beam holds level), Centre, Sine demo, Step demo, Learn ball, Auto-tune, Quit. Sliders: P, I, D, setpoint smoothing, max tilt, unbalance learning; they are saved when you quit. Keys: A / D setpoint, C centre, P pause, Q quit. `--no-display`, `--demo sine|steps`, `--log run.csv`, `--live params.json` (re-read when it changes) and every parameter of `control.py` (`--kp`, `--kd`, ...) work on the command line. `python simulate.py` runs the same controller on a model of the setup.
+The dashboard fills the screen: the camera picture with the ball and the setpoint, plots of the ball position and the beam angle, and the controls.
 
-**Auto-tune** (button, or `--auto-tune` at the start) finds P, I and D by itself in about 4-6 minutes: it sends the ball to +30, -30 and 0 mm again and again with different gains, keeps what follows better, and at the end compares the winner with the original gains three times. The new gains are used only if they are better there too. Press Learn ball first and let it finish. Any control stops the tuning and brings the old gains back; so does losing the ball for 15 s. `python simulate.py --auto-tune` shows a run on the simulated ball.
+| Control | What it does |
+|---|---|
+| click on the beam, setpoint slider, **A** / **D** | move the ball |
+| Pause (**P**) | hold the beam level |
+| Centre (**C**) | setpoint back to the middle |
+| Sine, Steps | move the setpoint automatically |
+| Auto-tune | find P, I and D automatically, see below |
+| P, I, D, setpoint smoothing, max tilt | change the controller live; saved when you quit |
+| **F** | full screen on / off |
+| Quit (**Q**, Esc) | stop |
 
-How it works (control.py): the firmware's motion planner is mirrored on the laptop, so the beam angle is known for every instant (past and the next ~100 ms) without waiting for the camera; the stepper position the board reports keeps the mirror honest. Each frame carries the time its picture was taken; a Kalman filter integrates the ball model (gain, rolling friction, level, ball unbalance) with that beam-angle history up to the picture, so late or dropped frames are just longer steps. The state is then predicted to the moment the beam will react, and a PID (or LQR, `--use-lqr 1`) acts on that prediction, following a smoothed setpoint with acceleration feed-forward, with friction compensation, anti-windup, +-7 deg around level and a rate limit. The tracker uses the stepper angle to predict where the end-cap markers move, so fast beam moves don't lose them.
+Command line: `--no-display`, `--demo sine|steps`, `--auto-tune`, `--log run.csv`, `--live params.json` (re-read when it changes) and every parameter of `control.py` (`--kp`, `--kd`, ...).
 
-Measured on this setup (December 2026): no lost steps (camera vs. commanded angle stable to 0.1 deg over runs), 25-30 fps, ~50 ms from picture to command. Hold in the middle 0.25-2 mm rms in good runs, 5-10 mm when it wobbles; setpoint steps of 60 mm settle within 5 mm in 2-5 s.
+### Auto-tune
 
-The wobble comes from the ball: it is not balanced. The beam angle at which it stays still swings by about +-2.6 deg every 104 mm it rolls (one turn on the rails), fitted with R^2 0.92 over three runs. Where that unbalance pushes the ball away from the setpoint, the controller has almost no margin left, which gives the slow 0.1-0.3 Hz wobble. The simulator reproduces this exactly (30 mm rms without the unbalance in the model, under 1 mm with it). A balanced ball (solid plastic or steel, same 40 mm) would remove it.
+Put the ball on the beam and press **Auto-tune**. It takes about 5 minutes:
+
+1. One run with the current gains, not counted.
+2. 16 runs with different gains. Each sends the ball to +30, -30 and 0 mm and measures the error. A smooth surface (Gaussian process) is fitted through all results, and the next gains are tried where the error may be lowest, never far from gains that already worked.
+3. The best gains and the old ones run alternately, three times each. The new ones are used only if they are at least 5 % better.
+
+Any control stops it and brings the old gains back. The same happens if the ball is gone for 15 s.
+
+### Simulator
+
+`python simulate.py` runs the same controller on a model of the setup, without hardware. `python simulate.py --auto-tune` runs the auto-tune on it.
+
+### How it works
+
+- **Beam angle without delay.** The firmware's motion planner is mirrored on the laptop, so the beam angle is known for every instant, past and near future, without waiting for the camera. The position the board reports keeps the mirror honest.
+- **Estimator.** Each picture carries the time it was taken. A Kalman filter moves a model of the ball (acceleration, rolling friction, level) along the beam angles up to that time, so late or dropped pictures are just longer steps.
+- **Uneven ball.** The angle at which a table tennis ball stays still changes slightly as it turns, and repeats every 104 mm (one turn on the rails). The filter finds this pattern by itself within a few seconds of balancing and compensates it.
+- **Controller.** The state is predicted to the moment the beam will react (about 0.12 s ahead). A PID acts on that prediction and follows a smoothed setpoint with acceleration feed-forward, friction compensation and anti-windup. The tilt stays within +-4.5 degrees of level.
+
 ## Files
 
 | File | Content |
 |---|---|
 | `calibrate.py` | checkerboard calibration from the live camera |
 | `tracker.py` | marker detection, beam angle, ball position |
+| `balance.py` | the balancer: tracker, controller and dashboard together |
+| `control.py` | ball model, estimator, controller, default parameters |
 | `autotune.py` | automatic search for the PID gains |
+| `ui.py` | dashboard window |
+| `beam_calibrate.py`, `beam_link.py` | stepper / camera calibration, serial link to the board |
+| `simulate.py` | the controller on a simulated ball |
 | `common.py` | opening the camera, reading and writing the calibration |
 | `camera_calib_<W>x<H>.json` | calibration for one resolution (not in git, it belongs to one camera) |
 | `camera_modes.json` | measured camera modes (not in git) |

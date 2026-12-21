@@ -6,7 +6,7 @@ level that is off, the stepper's acceleration-limited motion, a picture 37 ms ol
 the same code as balance.py.
 
     python simulate.py                    defaults, prints the numbers
-    python simulate.py --q-pos 3 --r-ang 1.5
+    python simulate.py --kp 0.2 --kd 0.08
     python simulate.py --auto-tune        runs the dashboard's auto-tune on the simulated ball
 """
 
@@ -20,7 +20,7 @@ from control import DEFAULTS, Controller, StepperModel
 
 
 def simulate(p, seconds=40.0, G_true=60.0, level_true=0.7, Fc=17.0, Fs=30.0, x0=110.0, noise=0.15,
-             fps=22.0, drop=0.05, cam_delay=0.037, proc=0.010, seed=1, imb=2.6, period=104.0, phase=0.7, steps=((14, 0), (22, 50), (30, -50), (36, 0)),
+             fps=22.0, drop=0.05, cam_delay=0.037, proc=0.010, seed=1, imb=1.34, period=104.0, phase=0.7, steps=((14, 0), (22, 50), (30, -50), (36, 0)),
              push=(18.0, 120.0), tune=False):
     """tune: run the auto-tuner instead of the setpoint steps; returns the tuner."""
     rng = np.random.default_rng(seed)
@@ -99,7 +99,7 @@ def main():
     args = ap.parse_args()
     p = {k: getattr(args, k) for k in DEFAULTS}
     if args.auto_tune:
-        tuner = simulate(p, seconds=1200, imb=0.7, push=None, tune=True)
+        tuner = simulate(p, seconds=1200, push=None, tune=True)
         print(f"{tuner.message} ({tuner.trial} trials, {tuner.seconds / 60:.1f} min)")
         return
     for G_true, Fs in ((45, 30), (60, 30), (75, 30), (60, 50)):

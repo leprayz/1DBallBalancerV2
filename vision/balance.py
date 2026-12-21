@@ -1,4 +1,4 @@
-"""Ball balancing: camera tracker + physics-model estimator + LQR controller, driving firmware/balancer.
+"""Ball balancing: camera tracker + model-based estimator + PID, driving firmware/balancer.
 
     python balance.py                    dashboard window, balance at the middle
     python balance.py --setpoint 50      start 50 mm right of the middle
@@ -9,7 +9,7 @@ Run beam_calibrate.py once first. The model and the controller are in control.py
 Dashboard: click on the beam (or drag the setpoint slider) to move the ball; Pause holds the beam level;
 Sine / Step demo move the setpoint automatically; the sliders tune the controller live (they are saved
 when you quit). Auto-tune finds P, I and D by itself (a few minutes of setpoint steps); touching any
-control stops it. Keys: A / D setpoint -/+ 10 mm, C centre, P pause, Q / ESC quit.
+control stops it. Keys: A / D setpoint -/+ 10 mm, C centre, P pause, F full screen on / off, Q / ESC quit.
 """
 
 import argparse
@@ -28,7 +28,7 @@ from common import add_camera_args
 from control import DEFAULTS, Controller, StepperModel
 from tracker import BALL_PRESETS, BeamTracker, load_settings
 
-SAVED_PARAMS = ("kp", "kd", "ki", "ref_tau", "limit", "imb_std", "level", "imb_a", "imb_b")
+SAVED_PARAMS = ("kp", "kd", "ki", "ref_tau", "limit", "level")
 
 
 class Demo:
@@ -39,10 +39,6 @@ class Demo:
         t = now - self.t0
         if self.kind == "sine":
             return 70.0 * math.sin(2 * math.pi * t / 8.0)
-        if self.kind == "learn":
-            # slow staircase over two turns of the ball and back: gives the ball-pattern fit its data
-            seq = list(range(-90, 91, 15)) + list(range(75, -91, -15))
-            return float(seq[min(int(t / 3.0), len(seq) - 1)]) if t < 3.0 * len(seq) else 0.0
         seq = (0, 60, 0, -60, 30, -30)
         return seq[int(t / 5.0) % len(seq)]
 
@@ -67,7 +63,7 @@ def main():
     if "scale" not in cal:
         raise SystemExit("Run beam_calibrate.py first.")
     p = dict(DEFAULTS)
-    p.update({k: v for k, v in cal.get("params", {}).items() if k in DEFAULTS})
+    p.update({k: v for k, v in cal.get("params", {}).items() if k in SAVED_PARAMS})
     for k in DEFAULTS:
         if getattr(args, k) is not None:
             p[k] = getattr(args, k)
@@ -108,7 +104,7 @@ def main():
         f_log = open(args.log, "w", newline="")
         writer = csv.writer(f_log)
         writer.writerow(["t", "ball_mm", "beam_deg", "est_mm", "est_speed", "level_deg", "setpoint", "cmd_deg",
-                         "pred_mm", "latency_ms", "mode"])
+                         "pred_mm", "latency_ms", "mode", "pattern_a", "pattern_b", "kp", "kd", "ki"])
     t_start = time.perf_counter()
     warm_end = t_start + 4.0
     warm = []
@@ -145,7 +141,7 @@ def main():
                     if fresh and now > warm_end - 1.0:
                         warm.append(angle)
                     if dash is not None:
-                        dash.draw(trk.draw(frame, res), {"mode": "starting", "ball": pos, "rms": 0, "cmd": 0,
+                        dash.draw(frame, res, {"mode": "starting", "ball": pos, "rms": 0, "cmd": 0,
                                                          "level": p["level"], "fps": 0, "latency": 0,
                                                          "setpoint": setpoint}, p)
                     continue
@@ -168,7 +164,7 @@ def main():
                 setpoint = demo.setpoint(now)
             if tuner is not None:
                 setpoint = tuner.step(now, pos if fresh else None)
-                note = tuner.message
+                note = tuner.message if tuner.done else f"{tuner.message}, {tuner.trial + 1} of {tuner.total}"
                 if tuner.done:
                     print(note)
                     tuner = None
@@ -191,7 +187,9 @@ def main():
                     return "" if v is None else f"{v:.{d}f}"
                 writer.writerow([f"{t_cap - t_start:.4f}", fmt(pos, 2), fmt(angle), fmt(est.x[0] if est.x is not None else None, 2),
                                  fmt(est.x[1] if est.x is not None else None, 1), fmt(est.level), f"{setpoint:.1f}",
-                                 fmt(ctl.cmd), fmt(ctl.pred, 2), f"{(done - t_cap) * 1000:.1f}", ctl.mode])
+                                 fmt(ctl.cmd), fmt(ctl.pred, 2), f"{(done - t_cap) * 1000:.1f}", ctl.mode,
+                                 *(fmt(est.x[i] if est.x is not None else None) for i in (3, 4)),
+                                 *(f"{g:.4f}" for g in (ctl.kp, ctl.kd, ctl.ki))])
 
             if args.live and now - last_live > 0.5:
                 last_live = now
@@ -220,12 +218,8 @@ def main():
             if now - last_print >= 1.0:
                 last_print = now
                 ball = f"{pos:+6.1f}" if pos is not None else "  --- "
-                pat = ""
-                if ctl.pattern_on:
-                    L0, a, b, r2, n = ctl.pattern.fit
-                    pat = f"  ball pattern +-{math.hypot(a, b):.2f} deg (R2 {r2:.2f}, {n} pts)"
                 print(f"{ctl.mode:8s} ball {ball} mm  setpoint {setpoint:+6.1f}  rms(10 s) {rms:5.2f} mm  "
-                      f"beam {ctl.cmd:+6.2f}  level {est.level:+.2f}  {fps:4.1f} fps{pat}")
+                      f"beam {ctl.cmd:+6.2f}  level {est.level:+.2f}  {fps:4.1f} fps")
 
             if dash is None:
                 continue
@@ -234,12 +228,11 @@ def main():
                 dash.beam_line = (res["markers"][0]["center_px"], res["markers"][1]["center_px"])
                 if trk.beam_len:
                     dash.beam_len = trk.beam_len
-            key, closed = dash.draw(trk.draw(frame, res), {
+            key, closed = dash.draw(frame, res, {
                 "mode": ctl.mode, "ball": pos, "rms": rms, "cmd": ctl.cmd, "level": est.level, "fps": fps,
                 "latency": (done - t_img) * 1000, "setpoint": setpoint, "pred": ctl.pred,
                 "demo": demo.kind if demo else None, "gains": (ctl.kp, ctl.kd, ctl.ki),
-                "tuning": tuner is not None, "note": note + (f"  (trial {tuner.trial + 1})" if tuner else "") if note else None,
-                "pattern": ctl.pattern.fit if ctl.pattern_on else None}, p)
+                "tuning": tuner is not None, "note": note}, p)
             if closed or key in (ord("q"), 27):
                 break
             events = dash.poll()
@@ -267,8 +260,6 @@ def main():
                         setpoint, demo = 0.0, None
                     elif val in ("sine", "steps"):
                         demo = None if (demo and demo.kind == val) else Demo(val, now)
-                    elif val == "learn":
-                        demo = Demo("learn", now)
                     elif val == "tune":
                         paused, demo, tuner = False, None, AutoTuner(ctl, now)
             if key == ord("q"):
@@ -296,8 +287,7 @@ def main():
             if errs and len(errs) > 100 and math.sqrt(np.mean([e * e for _, e in errs])) < 5:
                 e_ = ctl.est
                 if e_.x is not None:
-                    p["imb_a"], p["imb_b"] = float(e_.x[3]), float(e_.x[4])
-                    p["level"] = round(float(e_.lmap(0) + e_.x[2] / p["G"]), 3)   # a good run: keep what it found
+                    p["level"] = round(float(p["level"] + e_.x[2] / p["G"]), 3)   # a good run: keep what it found
             data["params"] = {k: round(float(p[k]), 4) for k in SAVED_PARAMS}
             BALANCE_SETTINGS.write_text(json.dumps(data, indent=2))
         beam.close()
@@ -305,8 +295,7 @@ def main():
         if writer:
             f_log.close()
         if dash is not None:
-            import cv2
-            cv2.destroyAllWindows()
+            dash.close()
 
 
 if __name__ == "__main__":
