@@ -101,6 +101,10 @@ python balance.py --port COM6
 
 The dashboard fills the screen: the camera picture with the ball and the setpoint, plots of the ball position and the beam angle, and the controls.
 
+<img src="../docs/images/dashboard.jpg" alt="Dashboard while the setpoint moves in steps" width="900">
+
+The blue triangle is the setpoint, the green circle the ball as the tracker sees it. "error" is the rms error of the last 10 s, so it goes up for a while after every setpoint step.
+
 | Control | What it does |
 |---|---|
 | click on the beam, setpoint slider, **A** / **D** | move the ball |

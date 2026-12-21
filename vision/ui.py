@@ -210,7 +210,7 @@ class Dashboard:
             cv2.line(view, tuple(np.int32(a * k)), tuple(np.int32(b * k)), BEAM, 1, cv2.LINE_AA)
             # the setpoint, a little above the ball: moved along the beam until the tracker would read that position
             # there (the camera looks at an angle, so the middle in mm is not the middle in the picture)
-            sp = (a + b) / 2 - (0, self.px(75) / k)
+            sp = (a + b) / 2 - (0, self.px(115) / k)
             for _ in range(4):
                 mm = self.to_mm(sp)
                 if mm is None:

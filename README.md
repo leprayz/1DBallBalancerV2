@@ -15,11 +15,23 @@
 
 </div>
 
+## In action
+
+<img src="docs/images/dashboard.gif" alt="Dashboard recording: the ball follows setpoint steps" width="900">
+
+The ball follows setpoint steps, recorded on the real balancer after an auto-tune. Measured with the same gains:
+
+| | |
+|---|---|
+| Holding still for 30 s, in the middle and 60 mm off | 1.1 and 1.2 mm rms error, 3.3 mm at most |
+| Steps of 30 to 90 mm | overshoot 3.7 mm at most, usually below 2 mm |
+| Beam movement while holding | below 0.5 degrees within 2 s |
+
 ## Highlights
 
 - **Sees everything with one webcam.** ArUco markers on the beam and the base give the angle, the ball is found by its colour. No sensor on the beam, no wires to it.
 - **Looks ahead.** Camera and motor are about 0.1 s late. A model of the ball and the motor predicts where the ball will be, and a PID acts on that.
-- **Tunes itself.** Auto-tune finds P, I and D in about 5 minutes and only keeps them if they beat the old ones.
+- **Tunes itself.** Auto-tune finds P, I and D in about 5 minutes and only keeps them if they beat the old ones. On the real balancer it cut the error after a step from about 3.7 to 1.4 mm.
 - **Full-screen dashboard.** Camera picture, live plots, sliders. Click on the beam to send the ball there.
 - **No backlash.** The stepper drives the beam directly through a 3:1 GT2 belt.
 - **Mostly recycled.** Motor, board, belt and power supply come from an old Artillery Sidewinder X1 3D printer. Everything else is printed without support or from the hardware store.
