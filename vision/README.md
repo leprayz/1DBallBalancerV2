@@ -119,7 +119,7 @@ Command line: `--no-display`, `--demo sine|steps`, `--auto-tune`, `--log run.csv
 Put the ball on the beam and press **Auto-tune**. It takes about 5 minutes:
 
 1. One run with the current gains, not counted.
-2. 16 runs with different gains. Each sends the ball to +30, -30 and 0 mm and measures the error. A smooth surface (Gaussian process) is fitted through all results, and the next gains are tried where the error may be lowest, never far from gains that already worked.
+2. 16 runs with different gains. Each sends the ball to +60, -60 and -20 mm and measures the error and how much the beam swings. A smooth surface (Gaussian process) is fitted through all results, and the next gains are tried where the error may be lowest, never far from gains that already worked.
 3. The best gains and the old ones run alternately, three times each. The new ones are used only if they are at least 5 % better.
 
 Any control stops it and brings the old gains back. The same happens if the ball is gone for 15 s.

@@ -297,7 +297,7 @@ class Controller:
             self.integ = max(-p["int_clip"], min(p["int_clip"], self.integ))
         # friction compensation: inverse dead band, stronger while the ball is (almost) at rest
         fc_deg = (p["Fs"] if abs(xp[1]) < 8 else p["Fc"]) / G
-        u += fc_deg * math.tanh(u / 0.15)
+        u += fc_deg * math.tanh(u / 0.6)
         u = max(-p["limit"], min(p["limit"], u))
         self.pred = xp[0]
         self._command(now, level + u)
@@ -323,8 +323,8 @@ DEFAULTS = {
     "cam_delay": 0.05,     # s from the picture to its timestamp
     "act_delay": 0.12,     # s the beam takes to get most of the way to a new command
     # estimator
-    "meas_std": 0.3,       # mm, ball position noise
-    "accel_noise": 300.0,  # mm/s^2, unmodelled acceleration
+    "meas_std": 0.6,       # mm, ball position noise (0.1 at rest, 0.3 and more while it rolls)
+    "accel_noise": 200.0,  # mm/s^2, unmodelled acceleration
     "bias_std": 6.0,       # mm/s^2 per sqrt(s), how fast the level error may change
     "bias_range": 5.0,     # deg, largest level error
     "ball_period": 100.0,  # mm the ball rolls per turn on the rails (2 pi x effective rolling radius)

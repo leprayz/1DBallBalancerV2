@@ -20,11 +20,11 @@ import math
 
 import numpy as np
 
-LEGS = (30.0, -30.0, 0.0)     # mm, setpoints of one trial (it starts from 0); the last one is a sudden jump
+LEGS = (60.0, -60.0, -20.0)   # mm, setpoints of one trial (it starts from 0); the last one is a sudden jump
 LEG_S = 4.0                   # s per setpoint
 HOLD_S = 1.5                  # s at the end of each leg that count as holding still
 SETTLE_S, SETTLE_MAX = 1.0, 8.0   # ball near 0 for this long before a trial starts, or give up waiting
-RUNAWAY = 60.0                # mm away from the smoothed setpoint: trial failed
+RUNAWAY = 70.0                # mm away from the smoothed setpoint: trial failed
 LOST_S = 1.0                  # s without the ball in a trial: trial failed
 GONE_S = 15.0                 # s without the ball at all: stop tuning
 MAX_FAILS = 5                 # failed trials before giving up
@@ -37,7 +37,7 @@ TUNE_REF_TAU, TUNE_LIMIT = 0.45, 4.5
 # Allowed range of (speed 1/s, damping, integral). The camera delay and the beam's reaction time leave no
 # margin for more speed, and with less damping a run can look good and still start to swing at the next bump.
 SHAPE_MIN = (1.5, 0.5, 0.04)
-SHAPE_MAX = (5.5, 1.3, 0.45)
+SHAPE_MAX = (5.0, 1.3, 0.45)
 
 
 class Surface:
@@ -227,6 +227,7 @@ class AutoTuner:
                 self._apply(self.gains)
                 self.phase, self.t0 = "trial", now
                 self.track, self.hold, self.tilt, self.leg = [], [], [], None
+                self.swing = [[] for _ in LEGS]
             return 0.0
 
         t = now - self.t0
@@ -243,14 +244,18 @@ class AutoTuner:
             if t % LEG_S > LEG_S - HOLD_S:
                 self.hold.append(pos - sp)
         self.tilt.append(self.ctl.cmd)
+        if t % LEG_S > LEG_S - HOLD_S:
+            self.swing[int(t / LEG_S)].append(self.ctl.cmd)
         if sp == LEGS[-1] and self.leg != sp and self.ctl.ref is not None:
             self.ctl.ref = [sp, 0.0]
         self.leg = sp
         return sp
 
     def _cost(self):
-        """mm: error while following + twice the error while holding + a little for a twitchy beam."""
+        """mm: error while following + twice the error while holding + what the beam swings while
+        holding (deg) + a little for a twitchy beam."""
         if len(self.track) < 40 or len(self.hold) < 15:
             return math.inf
         rms = lambda v: math.sqrt(float(np.mean(np.square(v))))
-        return rms(self.track) + 2.0 * rms(self.hold) + 2.0 * rms(np.diff(self.tilt))
+        return (rms(self.track) + 2.0 * rms(self.hold) + float(np.mean([np.std(s) for s in self.swing]))
+                + 2.0 * rms(np.diff(self.tilt)))
