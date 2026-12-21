@@ -399,7 +399,7 @@ DEFAULTS = {
     "map_rate": 0.0,       # how fast the level map learns while the ball is held still (off: did not help live)
     "ref_tau": 0.45,       # s, how quickly the reference follows a new setpoint
     "cam_delay": 0.037,    # s from the picture to its timestamp
-    "act_delay": 0.08,     # s the beam takes to get most of the way to a new command
+    "act_delay": 0.12,     # s the beam takes to get most of the way to a new command
     # estimator
     "meas_std": 0.3,       # mm, ball position noise
     "accel_noise": 150.0,  # mm/s^2, unmodelled acceleration
@@ -421,12 +421,12 @@ DEFAULTS = {
     # measured model, then live: deg per mm, deg per mm/s, deg per mm*s
     "kp": 0.116, "kd": 0.063, "ki": 0.027,
     # limits
-    "limit": 7.0,          # deg around level
+    "limit": 4.5,          # deg around level (more launches the ball off the end)
     "err_clip": 80.0,      # mm
     "int_clip": 60.0,      # mm*s
-    "slew": 250.0,         # deg/s of the command
-    "vmax": 100.0,         # deg/s stepper
-    "accel": 1500.0,       # deg/s^2 stepper
+    "slew": 40.0,          # deg/s of the command
+    "vmax": 50.0,          # deg/s stepper
+    "accel": 500.0,        # deg/s^2 stepper
     "end_zone": 140.0,     # mm
-    "recover_tilt": 1.5,   # deg
+    "recover_tilt": 1.0,   # deg
 }
