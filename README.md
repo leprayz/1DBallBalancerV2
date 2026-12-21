@@ -1,28 +1,43 @@
+<div align="center">
+
 # 1D Ball Balancer V2
 
-A ball-on-beam balancer: a stepper motor tilts a two-rod track to keep a table tennis ball at a set position. This is the second version of my [1D Ball Balancer](https://github.com/leprayz/1DBallBalancer). Most of the hardware comes from an old Artillery Sidewinder X1 3D printer.
+**A webcam, a stepper motor and a laptop keep a table tennis ball where you want it.**
 
-![Beam tilting while the ball rolls](docs/images/tilt.gif)
+![Python](https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white)
+![OpenCV](https://img.shields.io/badge/OpenCV-ArUco-5C3EE8?logo=opencv&logoColor=white)
+![Arduino](https://img.shields.io/badge/Arduino-Mega_2560-00878F?logo=arduino&logoColor=white)
+![Inventor](https://img.shields.io/badge/CAD-Inventor_2027-F9B52B)
 
-**Status:** built and balancing. A webcam watches the beam, a laptop runs the controller, the board drives the motor.
+<img src="docs/images/station.jpg" alt="The balancer holding a green ball on its two-rod beam" width="900">
 
-## Overview
+[Quick start](#quick-start) · [How it works](#how-it-works) · [Build it](#build-it) · [Dashboard and auto-tune](vision/README.md#balancing)
 
-- NEMA 17 stepper drives the beam through an open GT2 belt at 3:1, so there is no servo backlash and the angle is linear
-- Track made of two 4 mm anodised aluminium rods, 400 mm long, tilting +-15 degrees
-- MKS Gen L control board (ATmega2560) from the Sidewinder
-- Ball position and beam angle from a webcam (OpenCV, ArUco markers on the end caps and the base)
-- PID on a predicted ball position, which makes up for the camera delay, with a full-screen dashboard and automatic tuning, see [vision/](vision/README.md)
-- Base plate printed in PETG, all other parts in PLA, everything prints without support
-- Only a few standard parts to buy (aluminium rod, M8 bolt, screws), the rest is reused
+</div>
 
-| | |
-|---|---|
-| Usable track length | about 330 mm |
-| Tilt range | +-15 degrees |
-| Beam angle per microstep | 0.0375 degrees (1/16 microstepping, 3:1) |
-| Footprint (base plate) | 226 x 130 mm |
-| Printed parts | 9 (5 different) |
+## Highlights
+
+- **Sees everything with one webcam.** ArUco markers on the beam and the base give the angle, the ball is found by its colour. No sensor on the beam, no wires to it.
+- **Looks ahead.** Camera and motor are about 0.1 s late. A model of the ball and the motor predicts where the ball will be, and a PID acts on that.
+- **Tunes itself.** Auto-tune finds P, I and D in about 5 minutes and only keeps them if they beat the old ones.
+- **Full-screen dashboard.** Camera picture, live plots, sliders. Click on the beam to send the ball there.
+- **No backlash.** The stepper drives the beam directly through a 3:1 GT2 belt.
+- **Mostly recycled.** Motor, board, belt and power supply come from an old Artillery Sidewinder X1 3D printer. Everything else is printed without support or from the hardware store.
+
+## How it works
+
+```mermaid
+flowchart LR
+    cam[Webcam] -->|picture| trk[Tracker<br/>beam angle, ball position]
+    trk --> est[Estimator<br/>Kalman filter + ball model]
+    est -->|predicted ball| pid[PID]
+    pid -->|target angle, USB| fw[MKS Gen L<br/>20 kHz step timer]
+    fw --> mot[NEMA 17<br/>3:1 belt] --> beam[Beam + ball]
+    beam -.-> cam
+    fw -.->|real position| est
+```
+
+The laptop does the thinking, the board only moves the beam smoothly to the latest target. If the laptop stops talking, the beam stops and holds. More in [vision/README.md](vision/README.md#how-it-works).
 
 ## Quick start
 
@@ -41,24 +56,38 @@ python balance.py --port COM6
 
 After the first time, only the `activate` line and `balance.py` are needed. Put the ball on the beam and press **Auto-tune** in the dashboard. Details are in [vision/README.md](vision/README.md).
 
-## Pictures
+## Build it
+
+<img src="docs/images/drive.jpg" alt="Hub, belt drive and control board" width="900">
 
 | | |
 |---|---|
+| Track | two 4 mm aluminium rods, 400 mm long, about 330 mm usable |
+| Tilt | +-15 degrees mechanically, +-4.5 degrees while balancing |
+| Beam angle per microstep | 0.0375 degrees (1/16 microstepping, 3:1) |
+| Base plate | 226 x 130 mm |
+| Printed parts | 9 (5 different): base plate in PETG, the rest in PLA |
+
+1. [Bill of materials](docs/BOM.md)
+2. [Printing](docs/printing.md)
+3. [Assembly](docs/assembly.md), including how to cut the aluminium rods
+4. [Camera, calibration and balancing](vision/README.md)
+
+[Design notes](docs/design-notes.md) explain why things are the way they are.
+
+<details>
+<summary><b>CAD pictures</b></summary>
+<br>
+
+| | |
+|---|---|
+| ![Beam tilting while the ball rolls](docs/images/tilt.gif) | ![Turntable](docs/images/orbit.gif) |
 | ![Assembly](docs/images/assembly_iso.png) | ![Belt drive](docs/images/hub_detail.png) |
 | ![Front view](docs/images/front_view.png) | ![Top view](docs/images/top_view.png) |
 
-![Turntable](docs/images/orbit.gif)
+Renders from the Inventor model. Orange = PLA, dark grey = PETG.
 
-All pictures are renders from the Inventor model. Orange = PLA, dark grey = PETG.
-
-## Documentation
-
-- [Running the balancer](vision/README.md): camera, calibration, dashboard, auto-tune
-- [Bill of materials](docs/BOM.md)
-- [Printing](docs/printing.md)
-- [Assembly](docs/assembly.md), including how to cut the aluminium rods
-- [Design notes](docs/design-notes.md), why things are the way they are
+</details>
 
 ## Files
 
@@ -74,6 +103,8 @@ All pictures are renders from the Inventor model. Orange = PLA, dark grey = PETG
 
 ## Changes from V1
 
+V1 is here: [1D Ball Balancer](https://github.com/leprayz/1DBallBalancer).
+
 | | V1 | V2 |
 |---|---|---|
 | Actuator | MG996R servo + push rod | NEMA 17 + GT2 belt 3:1 |
@@ -82,7 +113,7 @@ All pictures are renders from the Inventor model. Orange = PLA, dark grey = PETG
 | Sensor | VL53L0X time-of-flight + IMU | webcam + ArUco markers |
 | Pivot | servo horn | M8 axle in two 608 bearings |
 
-## Open points
+## Before you build your own
 
-- The board hole pattern (102 x 76 mm) comes from a third-party manual, not from measuring my board.
-- Fits are untested. Print one end cap and one spacer first, see [printing.md](docs/printing.md).
+- The board's hole pattern (102 x 76 mm) comes from a third-party manual. It fits my MKS Gen L, measure yours.
+- Every printer is a little different. Print one end cap and one spacer first and check the fits, see [printing.md](docs/printing.md#fits-to-check-first).

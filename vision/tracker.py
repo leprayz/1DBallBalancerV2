@@ -32,6 +32,7 @@ LEGACY_CALIB = HERE / "camera_calib.json"   # name used before calibrations were
 BALL_PRESETS = {
     # HSV ranges (OpenCV: H 0-179, S and V 0-255)
     "orange": {"h_min": 5, "h_max": 25, "s_min": 120, "s_max": 255, "v_min": 120, "v_max": 255},
+    "green": {"h_min": 50, "h_max": 85, "s_min": 110, "s_max": 255, "v_min": 70, "v_max": 255},
     "white": {"h_min": 0, "h_max": 179, "s_min": 0, "s_max": 60, "v_min": 170, "v_max": 255},
 }
 
