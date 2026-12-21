@@ -5,3 +5,4 @@ tracker_settings.json
 *.csv
 calib_frames/
 __pycache__/
+balance_settings.json

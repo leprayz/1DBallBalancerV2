@@ -1,3 +1,4 @@
 opencv-contrib-python>=4.8
 numpy
 pygrabber; sys_platform == "win32"   # camera names in --list-cameras
+pyserial                            # balance.py, beam_calibrate.py, firmware/upload.py

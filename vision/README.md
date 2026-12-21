@@ -79,6 +79,32 @@ python tracker.py
 
 All options: `python tracker.py --help`.
 
+## Balancing
+
+Upload the actuator firmware once (the board resets itself; no reset button needed, unlike avrdude on this CH340):
+
+```
+python ..\firmware\upload.py COM6 --build balancer
+```
+
+Then, once per setup change, match the stepper to the camera (direction, zero, scale, backlash; the beam moves slowly through +-12 deg):
+
+```
+python beam_calibrate.py --port COM6
+```
+
+And balance:
+
+```
+python balance.py --port COM6
+```
+
+Keys: **A / D** move the setpoint 10 mm, **C** centre, **S** sine-wave setpoint, **P** pause, **Q** quit. `--setpoint`, `--sine AMP PERIOD`, `--log run.csv`, and every controller parameter (`--kp`, `--kd`, `--ki`, `--G`, ...) can be given on the command line; `--live params.json` re-reads a JSON file of parameters (and `setpoint`) whenever it changes, for tuning while it runs. `python simulate.py` tries settings on a model of the setup first.
+
+How it works: per frame the tracker measures the ball; a Kalman filter estimates position, speed and the level error; the estimate is predicted forward over the camera delay (37 ms) and the motor's reaction time using the angle already commanded; the beam angle is level + Kp * error + Kd * speed + integral, limited to +-6 deg around level and 60 deg/s. The stepper's own position (not the camera) is used as the beam angle, so glare on a marker doesn't matter; if one end-cap marker is lost, its position is computed from the other one, the beam length and the stepper angle. A ball lying against an end cap is rolled out with a slowly growing tilt. The firmware stops the beam if commands stop for 300 ms.
+
+Measured (evening light, camera at 20 fps): ball held in the middle within 1.5-3 mm rms. Away from the middle it settles 10+ mm off, because the track is not even: the beam angle that keeps the ball still is about -2.6 deg in the middle but about +1 deg 60 mm right of it, and around 70-100 mm right the ball barely rolls even at -4 deg.
+
 ## Files
 
 | File | Content |

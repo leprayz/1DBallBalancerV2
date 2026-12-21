@@ -163,6 +163,11 @@ class BeamTracker:
         self.frame_no = 0
         self.use_tracking = True
         self.geom = None      # averaged plane normal, plane distances and base direction
+        self.beam_len = None  # mm between the end-cap marker centres
+        self.pivot = None     # beam pivot model, see learn_pivot
+        self.piv_A = np.zeros((6, 6))
+        self.piv_b = np.zeros(6)
+        self.piv_angles = []
         self.geom_alpha = 0.03
         self.angle_filter = CVFilter(0.005, 300.0)      # deg, deg/s^2
         self.ball_filter = CVFilter(0.1, 2000.0)       # mm, mm/s^2 (ball on 15 deg: about 1800 mm/s^2)
@@ -241,8 +246,14 @@ class BeamTracker:
             self.tmpl.pop(i, None)
             return
         W = np.float32([[1, 0, x0], [0, 1, y0]])
-        self.tmpl[i] = {"img": gray[y0:y1, x0:x1].astype(np.float32), "corners": c - (x0, y0),
-                        "W": W, "W_prev": W.copy(), "sum": c - (x0, y0), "n": 1}
+        ct = c - (x0, y0)
+        # only the marker itself and its white border count: the ball rolling up to an end cap, or the
+        # background shifting as the beam turns, must not pull the match away
+        mask = np.zeros((y1 - y0, x1 - x0), np.uint8)
+        ctr = ct.mean(axis=0)
+        cv2.fillConvexPoly(mask, np.int32(np.round(ctr + (ct - ctr) * 1.2)), 255)
+        self.tmpl[i] = {"img": gray[y0:y1, x0:x1].astype(np.float32), "corners": ct, "mask": mask,
+                        "W": W, "W_prev": W.copy(), "sum": ct.copy(), "n": 1}
 
     CORNER_SAMPLES = 100        # ArUco detections averaged into a new template's corners (about 4 s), then fixed
 
@@ -274,10 +285,10 @@ class BeamTracker:
         return np.float32(M)
 
     @staticmethod
-    def _ecc(tmpl, patch, W, iters=30):
+    def _ecc(tmpl, patch, W, mask=None, iters=30):
         try:
             return cv2.findTransformECC(tmpl, patch, W, cv2.MOTION_EUCLIDEAN,
-                                        (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, iters, 1e-4), None, 3)
+                                        (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, iters, 1e-4), mask, 3)
         except cv2.error:
             return 0.0, W
 
@@ -299,17 +310,24 @@ class BeamTracker:
         W = W_init.copy()
         W[0, 2] -= x0
         W[1, 2] -= y0
+        def input_mask(mask, Wm, shape):
+            # the template's marker mask, put where the template is expected in the search window, a bit grown
+            m = cv2.warpAffine(mask, Wm, (shape[1], shape[0]), flags=cv2.INTER_NEAREST)
+            return cv2.dilate(m, np.ones((5, 5), np.uint8))
         if coarse:
             if "img2" not in t:
                 t["img2"] = cv2.pyrDown(t["img"])
+                t["mask2"] = cv2.resize(t["mask"], (t["img2"].shape[1], t["img2"].shape[0]),
+                                        interpolation=cv2.INTER_NEAREST)
             Wc = W.copy()
             Wc[:, 2] /= 2
-            cc, Wc = self._ecc(t["img2"], cv2.pyrDown(patch), Wc)
+            small = cv2.pyrDown(patch)
+            cc, Wc = self._ecc(t["img2"], small, Wc, input_mask(t["mask2"], Wc, small.shape))
             if cc < 0.5:
                 return None
             W = Wc.copy()
             W[:, 2] *= 2
-        cc, W = self._ecc(t["img"], patch, W)
+        cc, W = self._ecc(t["img"], patch, W, input_mask(t["mask"], W, patch.shape))
         if cc < self.TRACK_MIN_CC:
             return None
         W[0, 2] += x0
@@ -349,7 +367,7 @@ class BeamTracker:
         found = {}
         if self.use_tracking:
             for i in self.wanted:
-                if i in self.tmpl and i in self.last and now - self.last[i][1] < 0.3:
+                if i in self.tmpl and i in self.last and now - self.last[i][1] < 1.0:
                     c = self._track_marker(gray, i, now)
                     if c is not None:
                         found[i] = (c, "track")
@@ -441,9 +459,87 @@ class BeamTracker:
             r, t, R = max(m["poses"], key=lambda P: np.dot(ref, P[2][:, 2]))
             m.update(rvec=r, tvec=t, R=R, p=t.ravel())
 
-    def beam_angle(self, markers):
-        """Signed beam angle in degrees relative to the base, or None. Also returns the 3D frame used."""
+    def learn_pivot(self, p_l, p_r, ang):
+        """Each end-cap centre moves on a circle about the beam's pivot: p = P + R(angle) a. P, a_left and
+        a_right are fitted by least squares (in the beam plane) from frames where both ends are seen at
+        different angles. Then one visible end is enough for the angle (see beam_angle)."""
+        g = self.geom
+        th = math.radians(ang)
+        c, s = math.cos(th), math.sin(th)
+        R = np.array([[c, -s], [s, c]])
+        for k, p in ((0, p_l), (1, p_r)):
+            q = np.array([np.dot(p, g["x"]), np.dot(p, g["up"])])
+            M = np.zeros((2, 6))
+            M[:, 0:2] = np.eye(2)
+            M[:, 2 + 2 * k:4 + 2 * k] = R
+            self.piv_A += M.T @ M
+            self.piv_b += M.T @ q
+        self.piv_angles.append(ang)
+        del self.piv_angles[:-500]
+        if len(self.piv_angles) % 25 == 0 and np.ptp(self.piv_angles) > 4.0:
+            sol = np.linalg.lstsq(self.piv_A, self.piv_b, rcond=None)[0]
+            self.pivot = {"P": sol[0:2], "aL": sol[2:4], "aR": sol[4:6]}
+
+    def model_state(self):
+        """Learned beam geometry, to be saved and given to load_model_state in the next run."""
+        if self.geom is None or self.beam_len is None:
+            return None
+        d = {"geom": {k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in self.geom.items()},
+             "beam_len": self.beam_len, "piv_A": self.piv_A.tolist(), "piv_b": self.piv_b.tolist(),
+             "piv_angles": self.piv_angles[-200:]}
+        return d
+
+    def load_model_state(self, d):
+        if not d:
+            return
+        self.geom = {k: (np.array(v) if isinstance(v, list) else v) for k, v in d["geom"].items()}
+        self.beam_len = d["beam_len"]
+        self.piv_A = np.array(d["piv_A"])
+        self.piv_b = np.array(d["piv_b"])
+        self.piv_angles = list(d["piv_angles"])
+        if np.ptp(self.piv_angles) > 4.0:
+            sol = np.linalg.lstsq(self.piv_A, self.piv_b, rcond=None)[0]
+            self.pivot = {"P": sol[0:2], "aL": sol[2:4], "aR": sol[4:6]}
+
+    def on_beam_plane(self, px):
+        g = self.geom
+        r = self.ray(px)
+        return r * g["d_beam"] / np.dot(g["n"], r)
+
+    def beam_angle(self, markers, ext_angle=None):
+        """Signed beam angle in degrees relative to the base, or None. Also returns the 3D frame used.
+        ext_angle: the beam angle from somewhere else (the stepper), used when an end-cap marker is not
+        visible: the missing end is then placed from the visible one, the known beam length and this angle."""
         need = (self.id_left, self.id_right, self.id_base_l, self.id_base_r)
+        ends_fresh = all(i in markers and markers[i]["source"] not in ("held", "model") for i in need[:2])
+        if (not ends_fresh and self.geom is not None and self.beam_len is not None
+                and all(i in markers for i in need[2:])):
+            seen = [i for i in need[:2] if i in markers and markers[i]["source"] not in ("held", "model")]
+            if len(seen) == 1 and ext_angle is None and self.pivot is not None:
+                # no outside angle: the visible end turns about the pivot, which gives the angle
+                g = self.geom
+                p = self.on_beam_plane(markers[seen[0]]["center_px"])
+                d = np.array([np.dot(p, g["x"]), np.dot(p, g["up"])]) - self.pivot["P"]
+                a = self.pivot["aL" if seen[0] == self.id_left else "aR"]
+                ext_angle = math.degrees(math.atan2(a[0] * d[1] - a[1] * d[0], a[0] * d[0] + a[1] * d[1]))
+            if len(seen) == 1 and ext_angle is not None:
+                g = self.geom
+                th = math.radians(ext_angle)
+                d = math.cos(th) * g["x"] + math.sin(th) * g["up"]
+                p_seen = self.on_beam_plane(markers[seen[0]]["center_px"])
+                if seen[0] == self.id_left:
+                    p_l, p_r = p_seen, p_seen + self.beam_len * d
+                    missing = self.id_right
+                else:
+                    p_l, p_r = p_seen - self.beam_len * d, p_seen
+                    missing = self.id_left
+                p_miss = p_r if missing == self.id_right else p_l
+                px, _ = cv2.projectPoints(p_miss.reshape(1, 3), np.zeros(3), np.zeros(3), self.K, self.dist)
+                px = px.reshape(2)
+                ref = markers[seen[0]]
+                markers[missing] = {"corners": ref["corners"] - ref["center_px"] + px, "center_px": px,
+                                    "source": "model", "age": 0.0}
+                return ext_angle, {"p_left": p_l, "p_right": p_r}
         if not all(i in markers for i in need):
             return None, None
         ml, mr, bl, br = (markers[i] for i in need)
@@ -451,10 +547,13 @@ class BeamTracker:
             g = self.update_geometry(markers)
             # Only the two end-cap centres change from frame to frame. Their image positions are put on
             # the (averaged) beam plane; everything else comes from the slowly averaged geometry.
-            n = g["n"]
-            p_l, p_r = (self.ray(m["center_px"]) * g["d_beam"] / np.dot(n, self.ray(m["center_px"])) for m in (ml, mr))
+            p_l, p_r = (self.on_beam_plane(m["center_px"]) for m in (ml, mr))
             b = p_r - p_l
             ang = math.degrees(math.atan2(np.dot(b, g["up"]), np.dot(b, g["x"])))
+            if ends_fresh:
+                L = float(np.linalg.norm(b))
+                self.beam_len = L if self.beam_len is None else self.beam_len + 0.02 * (L - self.beam_len)
+                self.learn_pivot(p_l, p_r, ang)
             return ang, {"p_left": p_l, "p_right": p_r}
         # no calibration: plain angle in the image (only correct if the camera looks straight at the beam)
         bx, by = mr["center_px"] - ml["center_px"]
@@ -572,11 +671,11 @@ class BeamTracker:
 
     # ---------- one frame ----------
 
-    def process(self, frame, t_capture=None):
+    def process(self, frame, t_capture=None, ext_angle=None):
         """Everything for one frame. t_capture: time.perf_counter() when the frame arrived."""
         t_capture = time.perf_counter() if t_capture is None else t_capture
         markers = self.detect(frame, t_capture)
-        raw, frame3d = self.beam_angle(markers)
+        raw, frame3d = self.beam_angle(markers, ext_angle)
         angle = None if raw is None else raw - self.zero_offset
         ball, mask = self.find_ball(frame, markers)
         pos = None
@@ -621,7 +720,7 @@ class BeamTracker:
             cv2.circle(view, tuple(np.int32(c)), int(r), (255, 0, 255), 2, cv2.LINE_AA)
 
         # detection status per marker, top right
-        colors = {"track": (0, 255, 0), "full": (0, 255, 0), "contrast": (0, 255, 0), "roi": (0, 255, 255), "held": (0, 165, 255)}
+        colors = {"track": (0, 255, 0), "full": (0, 255, 0), "contrast": (0, 255, 0), "roi": (0, 255, 255), "held": (0, 165, 255), "model": (255, 128, 0)}
         x = view.shape[1] - 230
         for k, i in enumerate((self.id_left, self.id_right, self.id_base_l, self.id_base_r)):
             m = mk.get(i)
