@@ -15,7 +15,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from common import DEFAULT_CALIB, DEFAULT_CAMERA, list_cameras, open_camera, put_text, save_calibration
+from common import DEFAULT_CALIB, HERE, DEFAULT_CAMERA, list_cameras, open_camera, put_text, save_calibration
 
 MIN_FRAMES = 10
 
@@ -34,7 +34,7 @@ def find_corners_fast(gray, pattern, max_width=640):
     found, corners = cv2.findChessboardCornersSB(small, pattern)
     if not found:
         return None
-    return (corners / scale).astype(np.float32)
+    return (corners.reshape(-1, 1, 2) / scale).astype(np.float32)
 
 
 def find_corners_accurate(gray, pattern):
@@ -43,17 +43,67 @@ def find_corners_accurate(gray, pattern):
     found, corners = cv2.findChessboardCornersSB(gray, pattern, flags=flags)
     if not found:
         return None
-    return corners.astype(np.float32)
+    return corners.reshape(-1, 1, 2).astype(np.float32)
 
 
 def calibrate(obj_points, img_points, image_size):
     rms, K, dist, rvecs, tvecs = cv2.calibrateCamera(obj_points, img_points, image_size, None, None)
-    # error per frame, to spot bad captures
+    # RMS error of each frame, to spot bad captures
     per_frame = []
     for obj, img, r, t in zip(obj_points, img_points, rvecs, tvecs):
         proj, _ = cv2.projectPoints(obj, r, t, K, dist)
-        per_frame.append(float(np.sqrt(np.mean(np.sum((proj - img) ** 2, axis=2)))))
+        d = proj.reshape(-1, 2) - img.reshape(-1, 2)
+        per_frame.append(float(np.sqrt(np.mean(np.sum(d * d, axis=1)))))
     return rms, K, dist, per_frame
+
+
+def calibrate_robust(obj_points, img_points, image_size, max_rounds=5):
+    """Calibrate, drop frames that fit much worse than the rest, and calibrate again.
+    Returns rms, K, dist, per-frame errors of the kept frames and the indices of the kept frames."""
+    keep = list(range(len(img_points)))
+    for _ in range(max_rounds):
+        rms, K, dist, per_frame = calibrate([obj_points[i] for i in keep], [img_points[i] for i in keep], image_size)
+        limit = max(3 * float(np.median(per_frame)), 0.5)
+        bad = [k for k, e in zip(keep, per_frame) if e > limit]
+        if not bad or len(keep) - len(bad) < MIN_FRAMES:
+            return rms, K, dist, per_frame, keep
+        print(f"dropping frame(s) {', '.join(f'#{i + 1}' for i in bad)} (error above {limit:.2f} px)")
+        keep = [k for k in keep if k not in bad]
+    return rms, K, dist, per_frame, keep
+
+
+def run_calibration(obj_points, img_points, image_size, args):
+    rms, K, dist, per_frame, keep = calibrate_robust(obj_points, img_points, image_size)
+    board = {"inner_corners": [args.cols, args.rows], "square_mm": args.square}
+    save_calibration(args.out, K, dist, image_size, rms, len(keep), board)
+    print(f"\nRMS reprojection error: {rms:.3f} px  ({len(keep)} of {len(img_points)} frames, "
+          f"{image_size[0]}x{image_size[1]})")
+    print(f"fx={K[0,0]:.1f} fy={K[1,1]:.1f} cx={K[0,2]:.1f} cy={K[1,2]:.1f}")
+    worst = sorted(range(len(keep)), key=lambda j: -per_frame[j])[:3]
+    print("worst frames kept: " + ", ".join(f"#{keep[j] + 1} {per_frame[j]:.2f} px" for j in worst))
+    print(f"saved to {args.out}")
+    if rms > 0.5:
+        print("RMS above 0.5 px: keep the board flat and still, light it evenly, and check the square size.")
+    return rms
+
+
+def load_frames(folder, pattern, obj):
+    """Detect the board again in frames saved by an earlier run."""
+    files = sorted(Path(folder).glob("*.png"))
+    if not files:
+        raise SystemExit(f"No .png frames in {folder}")
+    obj_points, img_points, size = [], [], None
+    for f in files:
+        img = cv2.imread(str(f))
+        size = (img.shape[1], img.shape[0])
+        corners = find_corners_accurate(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), pattern)
+        if corners is None:
+            print(f"  {f.name}: board not found, skipped")
+            continue
+        obj_points.append(obj)
+        img_points.append(corners)
+    print(f"{len(img_points)} of {len(files)} frames usable")
+    return obj_points, img_points, size
 
 
 def main():
@@ -67,7 +117,8 @@ def main():
     ap.add_argument("--rows", type=int, default=6, help="inner corners along the short side (default 6)")
     ap.add_argument("--square", type=float, default=25.0, help="square size in mm (default 25)")
     ap.add_argument("--out", default=str(DEFAULT_CALIB), help="output file")
-    ap.add_argument("--save-frames", action="store_true", help="also save the captured frames to calib_frames/")
+    ap.add_argument("--from-frames", metavar="FOLDER",
+                    help="calibrate from frames saved by an earlier run (calib_frames/<time>) instead of the camera")
     args = ap.parse_args()
     if args.list_cameras:
         list_cameras()
@@ -75,6 +126,16 @@ def main():
 
     pattern = (args.cols, args.rows)
     obj = board_points(args.cols, args.rows, args.square)
+
+    if args.from_frames:
+        obj_points, img_points, size = load_frames(args.from_frames, pattern, obj)
+        if len(img_points) < MIN_FRAMES:
+            raise SystemExit(f"need at least {MIN_FRAMES} usable frames")
+        run_calibration(obj_points, img_points, size, args)
+        return
+
+    # every captured frame is saved, so a calibration can be redone later with --from-frames
+    frame_dir = HERE / "calib_frames" / time.strftime("%Y%m%d_%H%M%S")
     cap = open_camera(args.camera, args.width, args.height)
 
     obj_points, img_points, frames = [], [], []
@@ -117,11 +178,14 @@ def main():
             else:
                 obj_points.append(obj)
                 img_points.append(corners)
-                frames.append(frame.copy())
+                frame_dir.mkdir(parents=True, exist_ok=True)
+                path = frame_dir / f"frame_{len(img_points):02d}.png"
+                cv2.imwrite(str(path), frame)
+                frames.append(path)
                 message = f"captured frame {len(img_points)}"
             message_until = time.time() + 1.5
         elif key == ord("u") and img_points:
-            obj_points.pop(); img_points.pop(); frames.pop()
+            obj_points.pop(); img_points.pop(); frames.pop().unlink(missing_ok=True)
             message, message_until = f"removed, {len(img_points)} left", time.time() + 1.5
         elif key == ord("c"):
             if len(img_points) < MIN_FRAMES:
@@ -131,21 +195,8 @@ def main():
             put_text(view, "calibrating ...", (10, 85), 0.8, (0, 255, 255))
             cv2.imshow("calibrate", view)
             cv2.waitKey(1)
-            rms, K, dist, per_frame = calibrate(obj_points, img_points, image_size)
-            board = {"inner_corners": [args.cols, args.rows], "square_mm": args.square}
-            save_calibration(args.out, K, dist, image_size, rms, len(img_points), board)
-            print(f"\nRMS reprojection error: {rms:.3f} px  ({len(img_points)} frames, {image_size[0]}x{image_size[1]})")
-            print(f"fx={K[0,0]:.1f} fy={K[1,1]:.1f} cx={K[0,2]:.1f} cy={K[1,2]:.1f}")
-            worst = sorted(range(len(per_frame)), key=lambda i: -per_frame[i])[:3]
-            print("worst frames: " + ", ".join(f"#{i + 1} {per_frame[i]:.2f} px" for i in worst))
-            print(f"saved to {args.out}")
-            if rms > 1.0:
-                print("RMS above 1 px: check the square size, keep the board flat and avoid motion blur.")
-            if args.save_frames:
-                d = Path(args.out).parent / "calib_frames"
-                d.mkdir(exist_ok=True)
-                for i, f in enumerate(frames):
-                    cv2.imwrite(str(d / f"frame_{i + 1:02d}.png"), f)
+            rms = run_calibration(obj_points, img_points, image_size, args)
+            print(f"frames kept in {frame_dir}")
             message, message_until = f"saved, RMS {rms:.2f} px - Q to quit or keep adding", time.time() + 5
 
     cap.release()

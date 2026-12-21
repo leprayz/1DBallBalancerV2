@@ -25,7 +25,8 @@ python calibrate.py
 - The corners turn coloured when the board is found. Press **SPACE** to keep the frame.
 - Collect 15 to 25 frames: board tilted in different directions, near and far, in all corners of the image. The blue outlines show where you already have frames.
 - Hold the board still while capturing, motion blur spoils the result. **U** removes the last frame.
-- Press **C** to calibrate. The result goes to `camera_calib.json`. An RMS error below about 0.5 px is good, above 1 px something is wrong (square size, bent board, blur).
+- Press **C** to calibrate. Frames that fit much worse than the rest are dropped automatically before the final result is written to `camera_calib.json`. An RMS error below about 0.5 px is good, above 1 px something is wrong (square size, bent board, blur).
+- Every captured frame is saved in `calib_frames/<date_time>/`. To redo the calculation without capturing again: `python calibrate.py --from-frames calib_frames\<date_time>`.
 - **Q** quits.
 
 Both scripts use camera 1 by default, which is normally the external USB webcam (0 is the built-in laptop camera). `python calibrate.py --list-cameras` shows which cameras exist; pick another one with `--camera 2` and so on. Other resolution: `--width 640 --height 480`. The tracker has to run at the same resolution as the calibration, so calibrate again if you change it. Moving the camera does not need a new calibration, changing the focus or zoom does.
