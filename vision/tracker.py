@@ -260,9 +260,22 @@ def open_tuning(tracker):
         cv2.createTrackbar(key, "ball tuning", int(tracker.hsv[key]), maxval, lambda v: None)
 
 
+def window_open(name):
+    """False once the user has closed the window with its X button."""
+    try:
+        return cv2.getWindowProperty(name, cv2.WND_PROP_VISIBLE) >= 1
+    except cv2.error:
+        return False
+
+
 def read_tuning(tracker):
-    for key in tracker.hsv:
-        tracker.hsv[key] = cv2.getTrackbarPos(key, "ball tuning")
+    """Read the sliders. Returns False if the window is gone."""
+    try:
+        values = {key: cv2.getTrackbarPos(key, "ball tuning") for key in tracker.hsv}
+    except cv2.error:
+        return False
+    tracker.hsv.update(values)
+    return True
 
 
 def main():
@@ -322,8 +335,8 @@ def main():
         now = time.perf_counter()
         fps = 0.9 * fps + 0.1 / max(now - last, 1e-6)
         last = now
-        if tuning:
-            read_tuning(tracker)
+        if tuning and not (window_open("ball tuning") and read_tuning(tracker)):
+            tuning = False  # closed with the X button; the values set so far are kept
 
         res = tracker.process(frame)
         view = tracker.draw(frame, res)
@@ -338,7 +351,7 @@ def main():
                              "" if res["ball_mm"] is None else f"{res['ball_mm']:.1f}"])
 
         key = cv2.waitKey(1) & 0xFF
-        if key in (ord("q"), 27):
+        if key in (ord("q"), 27) or not window_open("tracker"):
             break
         elif key == ord("z") and res["angle_raw"] is not None:
             tracker.zero_offset = res["angle_raw"]
@@ -351,7 +364,7 @@ def main():
             tuning = not tuning
             if tuning:
                 open_tuning(tracker)
-            else:
+            elif window_open("ball tuning"):
                 cv2.destroyWindow("ball tuning")
 
     if log_file:

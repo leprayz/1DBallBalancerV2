@@ -168,7 +168,7 @@ def main():
         cv2.imshow("calibrate", view)
 
         key = cv2.waitKey(1) & 0xFF
-        if key in (ord("q"), 27):
+        if key in (ord("q"), 27) or cv2.getWindowProperty("calibrate", cv2.WND_PROP_VISIBLE) < 1:
             break
         elif key == ord(" "):
             if corners is not None:
