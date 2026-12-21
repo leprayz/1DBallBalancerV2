@@ -383,7 +383,7 @@ def main():
     ap.add_argument("--log", help="write time, angle and ball position to this CSV file")
     args = ap.parse_args()
     if args.list_cameras:
-        list_cameras()
+        list_cameras(args.backend)
         return
 
     K = dist = None
@@ -400,7 +400,8 @@ def main():
     tracker = BeamTracker(K, dist, args.marker_mm, args.ids, hsv, args.track_mm, args.hold_base, args.hold_beam)
     tracker.zero_offset = settings.get("zero_offset_deg", 0.0)
 
-    cap = open_camera(args.camera, width, height, args.fps, args.format, args.exposure, args.camera_settings)
+    cap = open_camera(args.camera, width, height, args.fps, args.format, args.exposure, args.camera_settings,
+                      args.backend)
     ok, frame = cap.read()
     if calib_size and (frame.shape[1], frame.shape[0]) != tuple(calib_size):
         raise SystemExit(f"Camera delivers {frame.shape[1]}x{frame.shape[0]} but the calibration was made at "

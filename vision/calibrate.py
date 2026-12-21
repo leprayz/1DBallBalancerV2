@@ -119,7 +119,7 @@ def main():
                     help="calibrate from frames saved by an earlier run (calib_frames/<time>) instead of the camera")
     args = ap.parse_args()
     if args.list_cameras:
-        list_cameras()
+        list_cameras(args.backend)
         return
 
     pattern = (args.cols, args.rows)
@@ -134,7 +134,8 @@ def main():
 
     # every captured frame is saved, so a calibration can be redone later with --from-frames
     frame_dir = HERE / "calib_frames" / time.strftime("%Y%m%d_%H%M%S")
-    cap = open_camera(args.camera, args.width, args.height, args.fps, args.format, args.exposure, args.camera_settings)
+    cap = open_camera(args.camera, args.width, args.height, args.fps, args.format, args.exposure, args.camera_settings,
+                      args.backend)
 
     obj_points, img_points, frames = [], [], []
     image_size = None

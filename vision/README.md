@@ -14,6 +14,16 @@ pip install -r requirements.txt
 
 If OpenCV was installed before, `pip uninstall opencv-python` first, so only one OpenCV package is installed.
 
+## Choosing the camera
+
+```
+python calibrate.py --list-cameras
+```
+
+lists the video devices by name and every camera that delivers frames, with the options to use, for example `--backend msmf --camera 0`. Pass the same `--camera` and `--backend` to both scripts.
+
+A DSLR through Canon EOS Webcam Utility (or another virtual camera) works too: start the utility and switch the camera on first, and close every other program that might use it. Virtual cameras sometimes appear only with `--backend msmf`. If one doesn't accept MJPG or 30 fps, the script falls back to its defaults and says so.
+
 ## Frame rate
 
 At startup both scripts print what the camera really delivers, for example `1280x720, format MJPG, 30 fps requested/reported, 29.8 fps measured`. The tracker shows `camera wait` and `processing` time per frame: if camera wait is the big number, the camera is the limit, not the computer.
