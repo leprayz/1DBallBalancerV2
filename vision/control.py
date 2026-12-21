@@ -277,7 +277,6 @@ class Controller:
         self.mode = "start"
         self.last_ball = -1e9
         self.last_t = None
-        self.end_since = 0.0
         self.pred = None
         self.update_gains()
 
@@ -304,17 +303,6 @@ class Controller:
         if pos is not None:
             self.last_ball = now
         lvl_known = est.level
-
-        if pos is not None and abs(pos) > p["end_zone"]:
-            if self.mode != "end":
-                self.end_since = now
-            est.reset()
-            self.integ = 0.0
-            tilt = min(p["limit"], p["recover_tilt"] * (1 + 1.5 * (now - self.end_since)))
-            self.ref = None
-            self._command(now, self.lmap(pos) + math.copysign(tilt, pos))
-            self.mode = "end"
-            return self.cmd
 
         if pos is not None:
             est.update(t_img, pos, st.angle_at)
@@ -427,6 +415,4 @@ DEFAULTS = {
     "slew": 40.0,          # deg/s of the command
     "vmax": 50.0,          # deg/s stepper
     "accel": 500.0,        # deg/s^2 stepper
-    "end_zone": 140.0,     # mm
-    "recover_tilt": 1.0,   # deg
 }
