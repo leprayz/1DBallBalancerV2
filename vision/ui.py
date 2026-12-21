@@ -198,9 +198,15 @@ class Dashboard:
         self._button(img, "center", "Centre", bx + 110, by, 100)
         self._button(img, "sine", "Sine demo", bx + 220, by, 110, active=st.get("demo") == "sine")
         self._button(img, "steps", "Step demo", bx + 340, by, 110, active=st.get("demo") == "steps")
-        self._button(img, "zero_level", "Re-learn level", bx + 460, by, 120)
+        self._button(img, "learn", "Learn ball", bx + 460, by, 120, active=st.get("demo") == "learn")
         self._button(img, "quit", "Quit", bx + 590, by, 50, color=(50, 50, 110))
         text(img, "keys: A/D setpoint  C centre  P pause  Q quit", (bx, by + 60), 0.45, DIM)
+        pat = st.get("pattern")
+        if pat:
+            text(img, f"ball pattern measured: +-{math.hypot(pat[1], pat[2]):.2f} deg per turn (R2 {pat[3]:.2f}), "
+                      "compensated", (bx, by + 90), 0.45, BALL)
+        else:
+            text(img, "ball pattern: not measured (press Learn ball)", (bx, by + 90), 0.45, DIM)
 
         # tuning sliders
         cv2.rectangle(img, (x, 506), (W - 16, H - 16), PANEL, -1)

@@ -37,6 +37,10 @@ class Demo:
         t = now - self.t0
         if self.kind == "sine":
             return 70.0 * math.sin(2 * math.pi * t / 8.0)
+        if self.kind == "learn":
+            # slow staircase over two turns of the ball and back: gives the ball-pattern fit its data
+            seq = list(range(-90, 91, 15)) + list(range(75, -91, -15))
+            return float(seq[min(int(t / 3.0), len(seq) - 1)]) if t < 3.0 * len(seq) else 0.0
         seq = (0, 60, 0, -60, 30, -30)
         return seq[int(t / 5.0) % len(seq)]
 
@@ -200,8 +204,12 @@ def main():
             if now - last_print >= 1.0:
                 last_print = now
                 ball = f"{pos:+6.1f}" if pos is not None else "  --- "
+                pat = ""
+                if ctl.pattern_on:
+                    L0, a, b, r2, n = ctl.pattern.fit
+                    pat = f"  ball pattern +-{math.hypot(a, b):.2f} deg (R2 {r2:.2f}, {n} pts)"
                 print(f"{ctl.mode:8s} ball {ball} mm  setpoint {setpoint:+6.1f}  rms(10 s) {rms:5.2f} mm  "
-                      f"beam {ctl.cmd:+6.2f}  level {est.level:+.2f}  {fps:4.1f} fps")
+                      f"beam {ctl.cmd:+6.2f}  level {est.level:+.2f}  {fps:4.1f} fps{pat}")
 
             if dash is None:
                 continue
@@ -213,7 +221,8 @@ def main():
             key, closed = dash.draw(trk.draw(frame, res), {
                 "mode": ctl.mode, "ball": pos, "rms": rms, "cmd": ctl.cmd, "level": est.level, "fps": fps,
                 "latency": (done - t_img) * 1000, "setpoint": setpoint, "pred": ctl.pred,
-                "demo": demo.kind if demo else None, "gains": (ctl.kp, ctl.kd, ctl.ki)}, p)
+                "demo": demo.kind if demo else None, "gains": (ctl.kp, ctl.kd, ctl.ki),
+                "pattern": ctl.pattern.fit if ctl.pattern_on else None}, p)
             if closed or key in (ord("q"), 27):
                 break
             for kind, val in dash.poll():
@@ -235,9 +244,8 @@ def main():
                         setpoint, demo = 0.0, None
                     elif val in ("sine", "steps"):
                         demo = None if (demo and demo.kind == val) else Demo(val, now)
-                    elif val == "zero_level":
-                        est.reset()
-                        est.bias_hold = 0.0
+                    elif val == "learn":
+                        demo = Demo("learn", now)
             if key == ord("q"):
                 break
             if key == ord("a"):

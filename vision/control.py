@@ -254,6 +254,40 @@ def lqr_gains(p):
     return -K[0], -K[1], -K[2]                        # angle = kp*e + kd*v + ki*int
 
 
+class BallPatternFit:
+    """Measures whether the ball has a 'favourite' orientation (dent, seam, uneven wall): wherever the ball sits
+    still, the beam angle then is the level at that spot. If those levels follow a sine over one turn of the
+    ball (ball_period mm of rolling) clearly enough, the fit is used as the level map; otherwise nothing changes."""
+
+    def __init__(self, period):
+        self.period = period
+        self.pts = []
+        self.fit = None          # (L0, a, b, r2, n)
+        self.last_n = 0
+
+    def add(self, x, level):
+        self.pts.append((x, level))
+        del self.pts[:-4000]
+
+    def solve(self, min_span, min_r2, min_amp):
+        if len(self.pts) - self.last_n < 25 or len(self.pts) < 100:
+            return None
+        self.last_n = len(self.pts)
+        P = np.array(self.pts)
+        if np.ptp(P[:, 0]) < min_span:
+            return None
+        k = 2 * math.pi / self.period
+        A = np.c_[np.ones(len(P)), np.sin(k * P[:, 0]), np.cos(k * P[:, 0])]
+        coef = np.linalg.lstsq(A, P[:, 1], rcond=None)[0]
+        res = P[:, 1] - A @ coef
+        r2 = 1 - np.sum(res ** 2) / max(np.sum((P[:, 1] - P[:, 1].mean()) ** 2), 1e-9)
+        amp = math.hypot(coef[1], coef[2])
+        if r2 < min_r2 or amp < min_amp:
+            return None
+        self.fit = (float(coef[0]), float(coef[1]), float(coef[2]), float(r2), len(P))
+        return self.fit
+
+
 class Controller:
     """Decides the beam angle for each picture.
 
@@ -272,6 +306,8 @@ class Controller:
         self.est = BallEstimator(p, self.lmap)
         self.ref = None                  # shaped setpoint: position, speed
         self.still = 0.0
+        self.pattern = BallPatternFit(p["ball_period"])
+        self.pattern_on = False
         self.integ = 0.0
         self.cmd = p["level"]
         self.mode = "start"
@@ -350,6 +386,18 @@ class Controller:
         e_c = max(-p["err_clip"], min(p["err_clip"], e))
         level = est.level_at(xp[0], xp)
         u = self.kp * e_c + self.kd * (xp[1] - rd) + self.ki * self.integ - rdd / G
+        # ball at rest: note where and at what beam angle (that is the level there)
+        if pos is not None and abs(est.x[1]) < 8 and abs(rd) < 2:
+            self.pattern.add(est.x[0], st.angle_at(t_img))
+            if p["pattern_learn"]:
+                fit = self.pattern.solve(0.8 * p["ball_period"], p["pattern_r2"], 0.4)
+                if fit is not None:
+                    L0, a, b = fit[:3]
+                    k = 2 * math.pi / p["ball_period"]
+                    self.lmap.v = L0 + a * np.sin(k * self.lmap.xs) + b * np.cos(k * self.lmap.xs)
+                    est.x[2] = 0.0          # the map now holds the level; the integral starts again
+                    self.integ = 0.0
+                    self.pattern_on = True
         # learn the level map where the ball is held still
         if pos is not None and abs(xp[1]) < 6 and abs(setpoint - r) < 1 and abs(e) < 4:
             self.still += dt
@@ -384,6 +432,8 @@ DEFAULTS = {
     "Fs": 12.0,            # mm/s^2 breakaway friction at rest
     "damp": 0.0,           # 1/s viscous friction
     "level": 0.0,          # deg, beam angle at which the ball stays put (camera frame); learned
+    "pattern_learn": 1.0,  # measure a level pattern that repeats with each turn of the ball, use it if clear
+    "pattern_r2": 0.6,     # how clear (R^2 of the sine fit) before it is used
     "map_rate": 0.0,       # how fast the level map learns while the ball is held still (off: did not help live)
     "ref_tau": 0.45,       # s, how quickly the reference follows a new setpoint
     "cam_delay": 0.037,    # s from the picture to its timestamp
