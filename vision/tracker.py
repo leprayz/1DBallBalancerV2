@@ -1,0 +1,359 @@
+"""Live beam tracker: ArUco markers on the beam and the base, beam angle and ball position.
+
+Markers (DICT_4X4_50, 20 mm, printed upright, facing the camera):
+  ID 0  left end cap      ID 1  right end cap
+  ID 2  base, left        ID 3  base, right
+
+The beam angle is the angle between the line 0->1 and the line 2->3, measured in
+3D with the camera calibration, so the camera may look at the beam at an angle.
+Positive = right end (ID 1) higher. The ball is found by colour between the end
+caps; its position is given in mm from the middle of the beam, positive toward ID 1.
+
+Keys:  Z set current angle as zero   X clear zero   T ball colour tuning
+       S save settings               Q / ESC quit
+"""
+
+import argparse
+import csv
+import json
+import math
+import time
+
+import cv2
+import numpy as np
+
+from common import DEFAULT_CALIB, HERE, load_calibration, open_camera, put_text
+
+SETTINGS_FILE = HERE / "tracker_settings.json"
+
+BALL_PRESETS = {
+    # HSV ranges (OpenCV: H 0-179, S and V 0-255)
+    "orange": {"h_min": 5, "h_max": 25, "s_min": 120, "s_max": 255, "v_min": 120, "v_max": 255},
+    "white": {"h_min": 0, "h_max": 179, "s_min": 0, "s_max": 60, "v_min": 170, "v_max": 255},
+}
+
+
+def marker_object_points(size_mm):
+    """Corner order as returned by the ArUco detector: top-left, top-right, bottom-right, bottom-left."""
+    h = size_mm / 2.0
+    return np.array([[-h, h, 0], [h, h, 0], [h, -h, 0], [-h, -h, 0]], dtype=np.float64)
+
+
+def unit(v):
+    n = np.linalg.norm(v)
+    return v / n if n > 1e-9 else v
+
+
+class BeamTracker:
+    def __init__(self, K, dist, marker_mm, ids, hsv, track_mm):
+        self.K, self.dist = K, dist
+        self.obj = marker_object_points(marker_mm)
+        self.marker_mm = marker_mm
+        self.id_left, self.id_right, self.id_base_l, self.id_base_r = ids
+        self.hsv = dict(hsv)
+        self.track_mm = track_mm
+        self.zero_offset = 0.0
+        params = cv2.aruco.DetectorParameters()
+        params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+        dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+        self.detector = cv2.aruco.ArucoDetector(dictionary, params)
+
+    # ---------- markers ----------
+
+    def detect(self, frame):
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        corners, ids, _ = self.detector.detectMarkers(gray)
+        markers = {}
+        if ids is None:
+            return markers
+        for c, i in zip(corners, ids.ravel()):
+            c = c.reshape(4, 2).astype(np.float64)
+            m = {"corners": c, "center_px": c.mean(axis=0)}
+            if self.K is not None:
+                # a small flat marker has two poses that fit almost equally well (mirror ambiguity);
+                # keep both and pick below
+                n, rvecs, tvecs, errs = cv2.solvePnPGeneric(self.obj, c, self.K, self.dist,
+                                                            flags=cv2.SOLVEPNP_IPPE_SQUARE)
+                m["poses"] = [(r, t, cv2.Rodrigues(r)[0]) for r, t in zip(rvecs[:n], tvecs[:n])]
+            markers[int(i)] = m
+        if self.K is not None:
+            self.resolve_ambiguity(markers)
+        return markers
+
+    @staticmethod
+    def resolve_ambiguity(markers):
+        """All markers face the camera in parallel planes, so choose for each the pose whose normal
+        agrees with the others. The reference normal is the candidate most other markers agree with."""
+        cands = [P[2][:, 2] for m in markers.values() for P in m["poses"]]
+        if not cands:
+            return
+        def support(nrm):
+            return sum(max(np.dot(nrm, P[2][:, 2]) for P in m["poses"]) for m in markers.values())
+        ref = max(cands, key=support)
+        for m in markers.values():
+            r, t, R = max(m["poses"], key=lambda P: np.dot(ref, P[2][:, 2]))
+            m.update(rvec=r, tvec=t, R=R, p=t.ravel())
+
+    def beam_angle(self, markers):
+        """Signed beam angle in degrees relative to the base, or None. Also returns the 3D frame used."""
+        need = (self.id_left, self.id_right, self.id_base_l, self.id_base_r)
+        if not all(i in markers for i in need):
+            return None, None
+        ml, mr, bl, br = (markers[i] for i in need)
+        if all("p" in m for m in (ml, mr, bl, br)):
+            # The depth of a single small marker is the noisiest part of its pose. All markers face the
+            # camera in parallel planes, so take the common plane normal from all four and put each
+            # marker centre where its camera ray meets the plane of its group (beam or base).
+            n = unit(sum(m["R"][:, 2] for m in (ml, mr, bl, br)))
+            rays = {i: self.ray(markers[i]["center_px"]) for i in need}
+            def on_plane(group):
+                d = np.mean([np.dot(n, markers[i]["p"]) for i in group])
+                return [rays[i] * d / np.dot(n, rays[i]) for i in group]
+            p_l, p_r = on_plane((self.id_left, self.id_right))
+            p_bl, p_br = on_plane((self.id_base_l, self.id_base_r))
+            x = unit(p_br - p_bl)                            # along the base, left -> right
+            up = unit(np.cross(n, x))                         # in the marker plane, perpendicular to the base
+            if np.dot(up, bl["R"][:, 1] + br["R"][:, 1]) < 0:  # marker y axis = marker top
+                up = -up
+            b = p_r - p_l
+            ang = math.degrees(math.atan2(np.dot(b, up), np.dot(b, x)))
+            return ang, {"p_left": p_l, "p_right": p_r}
+        # no calibration: plain angle in the image (only correct if the camera looks straight at the beam)
+        bx, by = mr["center_px"] - ml["center_px"]
+        sx, sy = br["center_px"] - bl["center_px"]
+        ang = math.degrees(math.atan2(-by, bx) - math.atan2(-sy, sx))
+        ang = (ang + 180) % 360 - 180
+        return ang, None
+
+    def ray(self, px):
+        """Unit direction of the camera ray through an image point."""
+        pt = cv2.undistortPoints(np.asarray(px, np.float64).reshape(1, 1, 2), self.K, self.dist).ravel()
+        return unit(np.array([pt[0], pt[1], 1.0]))
+
+    # ---------- ball ----------
+
+    def ball_mask(self, frame, markers):
+        """Colour mask, limited to a band around the line between the end-cap markers."""
+        hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+        s = self.hsv
+        lo = np.array([s["h_min"], s["s_min"], s["v_min"]], np.uint8)
+        hi = np.array([s["h_max"], s["s_max"], s["v_max"]], np.uint8)
+        if s["h_min"] <= s["h_max"]:
+            mask = cv2.inRange(hsv, lo, hi)
+        else:  # hue range wrapping round red
+            mask = cv2.inRange(hsv, np.array([0, lo[1], lo[2]], np.uint8), np.array([s["h_max"], hi[1], hi[2]], np.uint8))
+            mask |= cv2.inRange(hsv, np.array([s["h_min"], lo[1], lo[2]], np.uint8), np.array([179, hi[1], hi[2]], np.uint8))
+        if self.id_left in markers and self.id_right in markers:
+            a, b = markers[self.id_left]["center_px"], markers[self.id_right]["center_px"]
+            side = np.linalg.norm(markers[self.id_left]["corners"][0] - markers[self.id_left]["corners"][1])
+            band = np.zeros_like(mask)
+            # ball (40 mm) can sit above or below the marker centres: band of about 4 marker sizes
+            cv2.line(band, tuple(np.int32(a)), tuple(np.int32(b)), 255, max(3, int(side * 4)))
+            mask &= band
+            for m in markers.values():  # white marker borders must not count as ball
+                cv2.fillConvexPoly(mask, np.int32(m["corners"]), 0)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+        return mask
+
+    def find_ball(self, frame, markers):
+        mask = self.ball_mask(frame, markers)
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        best = None
+        for c in contours:
+            area = cv2.contourArea(c)
+            if area < 30:
+                continue
+            (cx, cy), r = cv2.minEnclosingCircle(c)
+            roundness = area / (math.pi * r * r)
+            if roundness < 0.5:
+                continue
+            if best is None or area > best[0]:
+                best = (area, (cx, cy), r)
+        if best is None:
+            return None, mask
+        return {"center_px": np.array(best[1]), "radius_px": best[2]}, mask
+
+    def ball_position(self, ball, markers, frame3d):
+        """Ball position along the beam in mm from the beam middle (positive toward the right end cap)."""
+        a, b = markers[self.id_left], markers[self.id_right]
+        if frame3d is not None:
+            # closest point between the camera ray through the ball and the 3D line through the end-cap markers
+            ray = self.ray(ball["center_px"])
+            p0, p1 = frame3d["p_left"], frame3d["p_right"]
+            d = unit(p1 - p0)
+            w0 = p0                                   # camera at origin
+            bb = np.dot(ray, d)
+            denom = 1 - bb * bb
+            if denom < 1e-9:
+                return None
+            t_line = (bb * np.dot(ray, w0) - np.dot(d, w0)) / denom
+            mid = np.linalg.norm(p1 - p0) / 2
+            return t_line - mid
+        # no calibration: fraction along the line between the markers, scaled with the nominal track length
+        ab = b["center_px"] - a["center_px"]
+        f = np.dot(ball["center_px"] - a["center_px"], ab) / np.dot(ab, ab)
+        return (f - 0.5) * self.track_mm
+
+    # ---------- one frame ----------
+
+    def process(self, frame):
+        markers = self.detect(frame)
+        raw, frame3d = self.beam_angle(markers)
+        angle = None if raw is None else raw - self.zero_offset
+        ball, mask = self.find_ball(frame, markers)
+        pos = None
+        if ball is not None and self.id_left in markers and self.id_right in markers:
+            pos = self.ball_position(ball, markers, frame3d)
+        return {"markers": markers, "angle_raw": raw, "angle": angle, "ball": ball, "ball_mm": pos,
+                "mask": mask, "frame3d": frame3d}
+
+    def draw(self, frame, res):
+        view = frame.copy()
+        names = {self.id_left: "L", self.id_right: "R", self.id_base_l: "BL", self.id_base_r: "BR"}
+        for i, m in res["markers"].items():
+            col = (0, 255, 0) if i in names else (128, 128, 128)
+            cv2.polylines(view, [np.int32(m["corners"])], True, col, 2, cv2.LINE_AA)
+            if "rvec" in m:
+                cv2.drawFrameAxes(view, self.K, self.dist, m["rvec"], m["tvec"], self.marker_mm * 0.75, 2)
+            put_text(view, f"{i} {names.get(i, '')}", tuple(np.int32(m["corners"][0] + (0, -6))), 0.5, col)
+        mk = res["markers"]
+        for a, b, col in ((self.id_left, self.id_right, (0, 200, 255)), (self.id_base_l, self.id_base_r, (255, 200, 0))):
+            if a in mk and b in mk:
+                cv2.line(view, tuple(np.int32(mk[a]["center_px"])), tuple(np.int32(mk[b]["center_px"])), col, 2, cv2.LINE_AA)
+        if res["ball"] is not None:
+            c, r = res["ball"]["center_px"], res["ball"]["radius_px"]
+            cv2.circle(view, tuple(np.int32(c)), int(r), (255, 0, 255), 2, cv2.LINE_AA)
+
+        y = 30
+        if res["angle"] is None:
+            missing = [str(i) for i in names if i not in mk]
+            put_text(view, f"angle: markers missing ({', '.join(missing)})", (10, y), 0.7, (0, 0, 255))
+        else:
+            mode = "3D" if res["frame3d"] is not None else "2D image (no calibration)"
+            zero = f"  (zero {self.zero_offset:+.2f})" if self.zero_offset else ""
+            put_text(view, f"angle {res['angle']:+6.2f} deg  [{mode}]{zero}", (10, y), 0.8, (0, 255, 0))
+        y += 30
+        if res["ball_mm"] is not None:
+            put_text(view, f"ball {res['ball_mm']:+6.1f} mm from middle", (10, y), 0.8, (255, 0, 255))
+        else:
+            put_text(view, "ball: not found", (10, y), 0.7, (0, 0, 255))
+        return view
+
+
+# ---------- settings / tuning UI ----------
+
+def load_settings():
+    if SETTINGS_FILE.exists():
+        return json.loads(SETTINGS_FILE.read_text())
+    return {}
+
+
+def save_settings(tracker):
+    data = {"zero_offset_deg": tracker.zero_offset, "ball_hsv": tracker.hsv}
+    SETTINGS_FILE.write_text(json.dumps(data, indent=2))
+    print(f"settings saved to {SETTINGS_FILE}")
+
+
+def open_tuning(tracker):
+    cv2.namedWindow("ball tuning", cv2.WINDOW_NORMAL)
+    for key, maxval in (("h_min", 179), ("h_max", 179), ("s_min", 255), ("s_max", 255), ("v_min", 255), ("v_max", 255)):
+        cv2.createTrackbar(key, "ball tuning", int(tracker.hsv[key]), maxval, lambda v: None)
+
+
+def read_tuning(tracker):
+    for key in tracker.hsv:
+        tracker.hsv[key] = cv2.getTrackbarPos(key, "ball tuning")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--camera", type=int, default=0, help="camera index (default 0)")
+    ap.add_argument("--width", type=int, help="frame width (default: size from the calibration)")
+    ap.add_argument("--height", type=int, help="frame height (default: size from the calibration)")
+    ap.add_argument("--calib", default=str(DEFAULT_CALIB), help="calibration file from calibrate.py")
+    ap.add_argument("--no-calib", action="store_true", help="run without calibration (2D image angle only)")
+    ap.add_argument("--marker-mm", type=float, default=20.0, help="printed marker size, black square edge (default 20)")
+    ap.add_argument("--ids", type=int, nargs=4, default=[0, 1, 2, 3], metavar=("LEFT", "RIGHT", "BASE_L", "BASE_R"))
+    ap.add_argument("--ball", choices=sorted(BALL_PRESETS), default="orange", help="ball colour preset")
+    ap.add_argument("--track-mm", type=float, default=330.0, help="track length, only used without calibration")
+    ap.add_argument("--log", help="write time, angle and ball position to this CSV file")
+    args = ap.parse_args()
+
+    K = dist = None
+    calib_size = None
+    if not args.no_calib:
+        K, dist, calib_size = load_calibration(args.calib)
+    width = args.width or (calib_size[0] if calib_size else None)
+    height = args.height or (calib_size[1] if calib_size else None)
+
+    settings = load_settings()
+    hsv = settings.get("ball_hsv", BALL_PRESETS[args.ball])
+    if "ball_hsv" in settings:
+        print("ball colour from tracker_settings.json (delete it to use the --ball preset)")
+    tracker = BeamTracker(K, dist, args.marker_mm, args.ids, hsv, args.track_mm)
+    tracker.zero_offset = settings.get("zero_offset_deg", 0.0)
+
+    cap = open_camera(args.camera, width, height)
+    ok, frame = cap.read()
+    if calib_size and (frame.shape[1], frame.shape[0]) != tuple(calib_size):
+        raise SystemExit(f"Camera delivers {frame.shape[1]}x{frame.shape[0]} but the calibration was made at "
+                         f"{calib_size[0]}x{calib_size[1]}. Use the same resolution or calibrate again.")
+
+    log_file = writer = None
+    if args.log:
+        log_file = open(args.log, "w", newline="")
+        writer = csv.writer(log_file)
+        writer.writerow(["t_s", "angle_deg", "ball_mm"])
+
+    print(__doc__)
+    tuning = False
+    t0 = last = time.perf_counter()
+    fps = 0.0
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            print("Camera stopped delivering frames.")
+            break
+        now = time.perf_counter()
+        fps = 0.9 * fps + 0.1 / max(now - last, 1e-6)
+        last = now
+        if tuning:
+            read_tuning(tracker)
+
+        res = tracker.process(frame)
+        view = tracker.draw(frame, res)
+        put_text(view, f"{fps:4.1f} fps", (view.shape[1] - 110, 30))
+        put_text(view, "Z zero  X clear  T tune ball  S save  Q quit", (10, view.shape[0] - 15), 0.5)
+        cv2.imshow("tracker", view)
+        if tuning:
+            cv2.imshow("ball tuning", res["mask"])
+        if writer:
+            writer.writerow([f"{now - t0:.4f}",
+                             "" if res["angle"] is None else f"{res['angle']:.3f}",
+                             "" if res["ball_mm"] is None else f"{res['ball_mm']:.1f}"])
+
+        key = cv2.waitKey(1) & 0xFF
+        if key in (ord("q"), 27):
+            break
+        elif key == ord("z") and res["angle_raw"] is not None:
+            tracker.zero_offset = res["angle_raw"]
+            print(f"zero set: {tracker.zero_offset:+.3f} deg (S to keep it)")
+        elif key == ord("x"):
+            tracker.zero_offset = 0.0
+        elif key == ord("s"):
+            save_settings(tracker)
+        elif key == ord("t"):
+            tuning = not tuning
+            if tuning:
+                open_tuning(tracker)
+            else:
+                cv2.destroyWindow("ball tuning")
+
+    if log_file:
+        log_file.close()
+    cap.release()
+    cv2.destroyAllWindows()
+
+
+if __name__ == "__main__":
+    main()
