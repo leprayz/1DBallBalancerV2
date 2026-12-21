@@ -33,6 +33,8 @@ Both scripts use camera 1 by default, which is normally the external USB webcam 
 
 ## 2. Run the tracker
 
+Marker detection is most reliable when each marker is at least about 25 px wide in the image (20 mm markers: camera within about 75 cm at 1280x720), evenly lit without glare on the paper, and sharp. Webcams with auto exposure blur moving markers in dim light, so more light helps more than anything else.
+
 ArUco markers, dictionary DICT_4X4_50, 20 mm black square, printed upright and facing the camera:
 
 | ID | Place |
@@ -46,6 +48,7 @@ ArUco markers, dictionary DICT_4X4_50, 20 mm black square, printed upright and f
 python tracker.py
 ```
 
+- Top right shows each marker: **full** / **contrast** (found in the image), **roi** (found again near its last position), **held** (not seen, last position kept: up to 2 s for the base markers, 0.1 s for the end caps; change with `--hold-base` and `--hold-beam`), **missing**.
 - **angle**: beam angle relative to the base in degrees, positive when the right end (ID 1) is higher. It is measured in 3D with the calibration, so the camera may look at the beam from an angle.
 - Level the beam (spirit level, or by eye) and press **Z** to set that as zero, then **S** to save it in `tracker_settings.json`. This takes out small errors in where the markers are glued.
 - **ball**: position in mm from the middle between the end-cap markers, positive toward the right end. The ball is found by colour (`--ball orange` default, or `--ball white`). If it is not found, press **T**: a second window shows the colour mask and has sliders for the HSV range. Move them until only the ball is white, then **S** to save.

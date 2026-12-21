@@ -39,13 +39,35 @@ def marker_object_points(size_mm):
     return np.array([[-h, h, 0], [h, h, 0], [h, -h, 0], [-h, -h, 0]], dtype=np.float64)
 
 
+def detector_params():
+    """Detector settings for small markers (20 mm, often only 15-30 px wide)."""
+    p = cv2.aruco.DetectorParameters()
+    # more threshold window sizes: finds markers under uneven light and at different sizes
+    p.adaptiveThreshWinSizeMin = 3
+    p.adaptiveThreshWinSizeMax = 33
+    p.adaptiveThreshWinSizeStep = 10
+    p.adaptiveThreshConstant = 5
+    # accept small markers and markers close to each other or to the image edge
+    p.minMarkerPerimeterRate = 0.01
+    p.minCornerDistanceRate = 0.02
+    p.minDistanceToBorder = 1
+    p.polygonalApproxAccuracyRate = 0.05
+    # read the bits more carefully
+    p.perspectiveRemovePixelPerCell = 8
+    p.perspectiveRemoveIgnoredMarginPerCell = 0.25
+    p.maxErroneousBitsInBorderRate = 0.5
+    p.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+    p.cornerRefinementWinSize = 3
+    return p
+
+
 def unit(v):
     n = np.linalg.norm(v)
     return v / n if n > 1e-9 else v
 
 
 class BeamTracker:
-    def __init__(self, K, dist, marker_mm, ids, hsv, track_mm):
+    def __init__(self, K, dist, marker_mm, ids, hsv, track_mm, hold_base_s=2.0, hold_beam_s=0.1):
         self.K, self.dist = K, dist
         self.obj = marker_object_points(marker_mm)
         self.marker_mm = marker_mm
@@ -53,29 +75,81 @@ class BeamTracker:
         self.hsv = dict(hsv)
         self.track_mm = track_mm
         self.zero_offset = 0.0
-        params = cv2.aruco.DetectorParameters()
-        params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+        self.wanted = set(ids)
+        self.hold = {i: hold_base_s for i in ids[2:]}
+        self.hold.update({i: hold_beam_s for i in ids[:2]})
+        self.last = {}        # id -> (corners, time) of the last real detection
+        self.clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
         dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
-        self.detector = cv2.aruco.ArucoDetector(dictionary, params)
+        self.detector = cv2.aruco.ArucoDetector(dictionary, detector_params())
 
     # ---------- markers ----------
 
-    def detect(self, frame):
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    def reset(self):
+        """Forget the last positions (no ROI search, nothing held)."""
+        self.last.clear()
+
+    def enhance(self, gray):
+        """Local contrast boost (CLAHE) for dark or unevenly lit markers; the light blur keeps noise down."""
+        return self.clahe.apply(cv2.GaussianBlur(gray, (3, 3), 0))
+
+    def _find(self, gray):
         corners, ids, _ = self.detector.detectMarkers(gray)
-        markers = {}
         if ids is None:
-            return markers
-        for c, i in zip(corners, ids.ravel()):
-            c = c.reshape(4, 2).astype(np.float64)
-            m = {"corners": c, "center_px": c.mean(axis=0)}
+            return {}
+        return {int(i): c.reshape(4, 2).astype(np.float64)
+                for c, i in zip(corners, ids.ravel()) if int(i) in self.wanted}
+
+    def _find_in_roi(self, gray, i):
+        """Search again in a small, enlarged and contrast-boosted window around the last position."""
+        c = self.last[i][0]
+        side = max(np.linalg.norm(c[0] - c[2]), 8)
+        x0, y0 = np.int32(c.min(axis=0) - side)
+        x1, y1 = np.int32(c.max(axis=0) + side)
+        h, w = gray.shape
+        x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, w), min(y1, h)
+        if x1 - x0 < 8 or y1 - y0 < 8:
+            return None
+        roi = gray[y0:y1, x0:x1]
+        scale = max(1.0, min(4.0, 80.0 / side))     # bring the marker to about 80 px
+        if scale > 1:
+            roi = cv2.resize(roi, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+        for img in (roi, self.enhance(roi)):
+            found = self._find(img)
+            if i in found:
+                return found[i] / scale + (x0, y0)
+        return None
+
+    def detect(self, frame, now=None):
+        """Find the wanted markers. Each marker gets a 'source': full, contrast, roi or held."""
+        now = time.monotonic() if now is None else now
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        found = {i: (c, "full") for i, c in self._find(gray).items()}
+        if len(found) < len(self.wanted):            # second pass on a contrast-enhanced image
+            for i, c in self._find(self.enhance(gray)).items():
+                found.setdefault(i, (c, "contrast"))
+        for i in self.wanted - set(found):           # third pass around the last known position
+            if i in self.last and now - self.last[i][1] < 1.0:
+                c = self._find_in_roi(gray, i)
+                if c is not None:
+                    found[i] = (c, "roi")
+        for i, (c, _) in found.items():
+            self.last[i] = (c, now)
+        for i in self.wanted - set(found):           # brief drop-out: keep the last position
+            if i in self.last and now - self.last[i][1] <= self.hold[i]:
+                found[i] = (self.last[i][0], "held")
+
+        markers = {}
+        for i, (c, source) in found.items():
+            m = {"corners": c, "center_px": c.mean(axis=0), "source": source,
+                 "age": now - self.last[i][1]}
             if self.K is not None:
                 # a small flat marker has two poses that fit almost equally well (mirror ambiguity);
                 # keep both and pick below
                 n, rvecs, tvecs, errs = cv2.solvePnPGeneric(self.obj, c, self.K, self.dist,
                                                             flags=cv2.SOLVEPNP_IPPE_SQUARE)
                 m["poses"] = [(r, t, cv2.Rodrigues(r)[0]) for r, t in zip(rvecs[:n], tvecs[:n])]
-            markers[int(i)] = m
+            markers[i] = m
         if self.K is not None:
             self.resolve_ambiguity(markers)
         return markers
@@ -211,7 +285,7 @@ class BeamTracker:
         view = frame.copy()
         names = {self.id_left: "L", self.id_right: "R", self.id_base_l: "BL", self.id_base_r: "BR"}
         for i, m in res["markers"].items():
-            col = (0, 255, 0) if i in names else (128, 128, 128)
+            col = (0, 165, 255) if m["source"] == "held" else (0, 255, 0)
             cv2.polylines(view, [np.int32(m["corners"])], True, col, 2, cv2.LINE_AA)
             if "rvec" in m:
                 cv2.drawFrameAxes(view, self.K, self.dist, m["rvec"], m["tvec"], self.marker_mm * 0.75, 2)
@@ -223,6 +297,19 @@ class BeamTracker:
         if res["ball"] is not None:
             c, r = res["ball"]["center_px"], res["ball"]["radius_px"]
             cv2.circle(view, tuple(np.int32(c)), int(r), (255, 0, 255), 2, cv2.LINE_AA)
+
+        # detection status per marker, top right
+        colors = {"full": (0, 255, 0), "contrast": (0, 255, 0), "roi": (0, 255, 255), "held": (0, 165, 255)}
+        x = view.shape[1] - 230
+        for k, i in enumerate((self.id_left, self.id_right, self.id_base_l, self.id_base_r)):
+            m = mk.get(i)
+            if m is None:
+                text, col = "missing", (0, 0, 255)
+            elif m["source"] == "held":
+                text, col = f"held {m['age']:.1f} s", colors["held"]
+            else:
+                text, col = m["source"], colors[m["source"]]
+            put_text(view, f"{i} {names[i]:>2}: {text}", (x, 60 + 22 * k), 0.55, col)
 
         y = 30
         if res["angle"] is None:
@@ -291,6 +378,10 @@ def main():
     ap.add_argument("--ids", type=int, nargs=4, default=[0, 1, 2, 3], metavar=("LEFT", "RIGHT", "BASE_L", "BASE_R"))
     ap.add_argument("--ball", choices=sorted(BALL_PRESETS), default="orange", help="ball colour preset")
     ap.add_argument("--track-mm", type=float, default=330.0, help="track length, only used without calibration")
+    ap.add_argument("--hold-base", type=float, default=2.0,
+                    help="seconds a base marker keeps its last position when it is not seen (default 2)")
+    ap.add_argument("--hold-beam", type=float, default=0.1,
+                    help="seconds an end-cap marker keeps its last position when it is not seen (default 0.1)")
     ap.add_argument("--log", help="write time, angle and ball position to this CSV file")
     args = ap.parse_args()
     if args.list_cameras:
@@ -308,7 +399,7 @@ def main():
     hsv = settings.get("ball_hsv", BALL_PRESETS[args.ball])
     if "ball_hsv" in settings:
         print("ball colour from tracker_settings.json (delete it to use the --ball preset)")
-    tracker = BeamTracker(K, dist, args.marker_mm, args.ids, hsv, args.track_mm)
+    tracker = BeamTracker(K, dist, args.marker_mm, args.ids, hsv, args.track_mm, args.hold_base, args.hold_beam)
     tracker.zero_offset = settings.get("zero_offset_deg", 0.0)
 
     cap = open_camera(args.camera, width, height)
