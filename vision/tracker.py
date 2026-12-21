@@ -18,13 +18,16 @@ import csv
 import json
 import math
 import time
+from pathlib import Path
 
 import cv2
 import numpy as np
 
-from common import DEFAULT_CALIB, FrameGrabber, add_camera_args, list_cameras, HERE, load_calibration, open_camera, put_text
+from common import (DEFAULT_CAMERA, HERE, FrameGrabber, add_camera_args, calib_path, choose_mode, list_cameras,
+                    load_calibration, open_camera, put_text)
 
 SETTINGS_FILE = HERE / "tracker_settings.json"
+LEGACY_CALIB = HERE / "camera_calib.json"   # name used before calibrations were stored per resolution
 
 BALL_PRESETS = {
     # HSV ranges (OpenCV: H 0-179, S and V 0-255)
@@ -388,9 +391,7 @@ def read_tuning(tracker):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     add_camera_args(ap)
-    ap.add_argument("--width", type=int, help="frame width (default: size from the calibration)")
-    ap.add_argument("--height", type=int, help="frame height (default: size from the calibration)")
-    ap.add_argument("--calib", default=str(DEFAULT_CALIB), help="calibration file from calibrate.py")
+    ap.add_argument("--calib", help="calibration file (default camera_calib_<W>x<H>.json for the camera's resolution)")
     ap.add_argument("--no-calib", action="store_true", help="run without calibration (2D image angle only)")
     ap.add_argument("--marker-mm", type=float, default=20.0, help="printed marker size, black square edge (default 20)")
     ap.add_argument("--ids", type=int, nargs=4, default=[0, 1, 2, 3], metavar=("LEFT", "RIGHT", "BASE_L", "BASE_R"))
@@ -411,12 +412,38 @@ def main():
         list_cameras(args.backend)
         return
 
+    width, height, fps = choose_mode(args)
+    cap = open_camera(args.camera, width, height, fps, args.format, args.exposure, args.camera_settings,
+                      args.backend)
+    grabber = FrameGrabber(cap)
+    first = grabber.read()
+    if first is None:
+        raise SystemExit("Camera stopped delivering frames.")
+    frame, _, seq = first
+    size = (frame.shape[1], frame.shape[0])
+
     K = dist = None
-    calib_size = None
     if not args.no_calib:
-        K, dist, calib_size = load_calibration(args.calib)
-    width = args.width or (calib_size[0] if calib_size else None)
-    height = args.height or (calib_size[1] if calib_size else None)
+        path = Path(args.calib) if args.calib else calib_path(size)
+        if not path.exists() and not args.calib and LEGACY_CALIB.exists() and load_calibration(LEGACY_CALIB)[2] == size:
+            path = LEGACY_CALIB
+        if not path.exists():
+            grabber.stop()
+            cmd = "python calibrate.py"
+            if args.camera != DEFAULT_CAMERA:
+                cmd += f" --camera {args.camera}"
+            if args.backend != "auto":
+                cmd += f" --backend {args.backend}"
+            if args.resolution:
+                cmd += f" --resolution {args.resolution}"
+            raise SystemExit(f"No calibration for {size[0]}x{size[1]} ({path.name}). Every resolution needs its own "
+                             f"calibration. Run:\n    {cmd}\nor start the tracker with --no-calib.")
+        K, dist, calib_size = load_calibration(path)
+        if tuple(calib_size) != size:
+            grabber.stop()
+            raise SystemExit(f"Camera delivers {size[0]}x{size[1]} but {path.name} was made at "
+                             f"{calib_size[0]}x{calib_size[1]}. Calibrate at this resolution.")
+        print(f"calibration: {path.name}")
 
     settings = load_settings()
     hsv = settings.get("ball_hsv", BALL_PRESETS[args.ball])
@@ -424,18 +451,6 @@ def main():
         print("ball colour from tracker_settings.json (delete it to use the --ball preset)")
     tracker = BeamTracker(K, dist, args.marker_mm, args.ids, hsv, args.track_mm, args.hold_base, args.hold_beam)
     tracker.zero_offset = settings.get("zero_offset_deg", 0.0)
-
-    cap = open_camera(args.camera, width, height, args.fps, args.format, args.exposure, args.camera_settings,
-                      args.backend)
-    grabber = FrameGrabber(cap)
-    first = grabber.read()
-    if first is None:
-        raise SystemExit("Camera stopped delivering frames.")
-    frame, _, seq = first
-    if calib_size and (frame.shape[1], frame.shape[0]) != tuple(calib_size):
-        grabber.stop()
-        raise SystemExit(f"Camera delivers {frame.shape[1]}x{frame.shape[0]} but the calibration was made at "
-                         f"{calib_size[0]}x{calib_size[1]}. Use the same resolution or calibrate again.")
 
     log_file = writer = None
     if args.log:
@@ -473,14 +488,18 @@ def main():
                 writer.writerow([f"{t_cap - t0:.4f}", f"{(done - t_cap) * 1000:.1f}",
                                  "" if res["angle"] is None else f"{res['angle']:.3f}",
                                  "" if res["ball_mm"] is None else f"{res['ball_mm']:.1f}"])
+            sides = [np.linalg.norm(m["corners"][0] - m["corners"][2]) / math.sqrt(2)
+                     for m in res["markers"].values()]
+            marker_px = float(np.median(sides)) if sides else 0.0
             status = (f"camera {grabber.fps:4.1f} fps  measured {fps:4.1f} fps  "
-                      f"latency {latency_ms:4.1f} ms  skipped {skipped}")
+                      f"latency {latency_ms:4.1f} ms  skipped {skipped}  markers {marker_px:3.0f} px")
 
             if args.no_display:
                 if done - last_print >= 1.0:
                     ang = "  ---  " if res["angle"] is None else f"{res['angle']:+6.2f}"
                     ball = "  ---  " if res["ball_mm"] is None else f"{res['ball_mm']:+6.1f}"
-                    print(f"angle {ang} deg  ball {ball} mm  |  {status}")
+                    warn = "  (markers below 20 px!)" if 0 < marker_px < 20 else ""
+                    print(f"angle {ang} deg  ball {ball} mm  |  {status}{warn}")
                     last_print = done
                 continue
             if done - last_draw < 1.0 / args.display_fps:
@@ -489,6 +508,9 @@ def main():
 
             view = tracker.draw(frame, res)
             put_text(view, status, (10, view.shape[0] - 40), 0.55)
+            if 0 < marker_px < 20:
+                put_text(view, "markers below 20 px: move the camera closer or use a higher --resolution",
+                         (10, view.shape[0] - 65), 0.55, (0, 0, 255))
             put_text(view, "Z zero  X clear  T tune ball  S save  Q quit", (10, view.shape[0] - 15), 0.5)
             cv2.imshow("tracker", view)
             if tuning:

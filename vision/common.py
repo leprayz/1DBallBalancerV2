@@ -14,7 +14,6 @@ import cv2  # noqa: E402
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_CALIB = HERE / "camera_calib.json"
 DEFAULT_CAMERA = 1  # external USB webcam; 0 is usually the built-in laptop camera
 
 
@@ -79,7 +78,11 @@ def add_camera_args(ap):
     ap.add_argument("--backend", choices=["auto", "dshow", "msmf", "any"], default="auto",
                     help="capture backend (default auto: on Windows DirectShow, then Media Foundation)")
     ap.add_argument("--list-cameras", action="store_true", help="list the available cameras and exit")
-    ap.add_argument("--fps", type=float, default=30, help="requested frame rate (default 30)")
+    ap.add_argument("--resolution", metavar="WxH",
+                    help="camera resolution, e.g. 640x480. Default: the fastest mode of the camera, "
+                         "measured once and stored in camera_modes.json")
+    ap.add_argument("--probe", action="store_true", help="measure the camera's modes again")
+    ap.add_argument("--fps", type=float, help="requested frame rate (default: the most the mode gives)")
     ap.add_argument("--format", default="MJPG",
                     help="pixel format requested from the camera (default MJPG; YUY2 is uncompressed and "
                          "often only 5-10 fps at 1280x720 over USB 2.0). 'none' leaves the camera's default")
@@ -96,17 +99,22 @@ def fourcc_str(cap):
     return s if s.isprintable() and s.strip() else f"0x{code:08x}"
 
 
-def _try_open(index, be, width, height, fps, pixel_format, force):
-    cap = cv2.VideoCapture(index, BACKENDS[be])
-    if not cap.isOpened():
-        return None
-    if force and pixel_format and pixel_format.lower() != "none":
+def _apply_mode(cap, width, height, fps, pixel_format):
+    """Format first, then size, then frame rate: the order DirectShow needs."""
+    if pixel_format and pixel_format.lower() != "none":
         cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*pixel_format[:4].ljust(4)))
     if width and height:
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-    if force and fps:
+    if fps:
         cap.set(cv2.CAP_PROP_FPS, fps)
+
+
+def _try_open(index, be, width, height, fps, pixel_format):
+    cap = cv2.VideoCapture(index, BACKENDS[be])
+    if not cap.isOpened():
+        return None
+    _apply_mode(cap, width, height, fps, pixel_format)
     cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)   # keep no old frames in the driver queue (not every backend obeys)
     for _ in range(5):          # virtual cameras sometimes need a few reads before the first frame
         if cap.read()[0]:
@@ -116,27 +124,37 @@ def _try_open(index, be, width, height, fps, pixel_format, force):
     return None
 
 
+def _open_any(index, backend, width, height, fps, pixel_format):
+    """Try each backend; per backend first everything requested, then without the frame rate,
+    then with the camera's own format (some cameras refuse a forced format or rate)."""
+    stages = [(fps, pixel_format), (None, pixel_format), (None, None)]
+    for be in _backends(backend):
+        for k, (f, fmt) in enumerate(stages):
+            cap = _try_open(index, be, width, height, f, fmt)
+            if cap is not None:
+                if k:
+                    print(f"  camera refused {'frame rate ' + format(fps, 'g') if k == 1 else 'format ' + str(pixel_format)}, "
+                          "using its default")
+                return cap, be
+    raise SystemExit(f"Camera {index} gives no frames (backend {backend}). Run with --list-cameras to see "
+                     "which cameras work, then use --camera and --backend as listed.")
+
+
+def measure_fps(cap, frames=20, max_s=2.0):
+    n, t0 = 0, time.perf_counter()
+    while n < frames and time.perf_counter() - t0 < max_s and cap.read()[0]:
+        n += 1
+    return n / max(time.perf_counter() - t0, 1e-6)
+
+
 def open_camera(index=DEFAULT_CAMERA, width=None, height=None, fps=30, pixel_format="MJPG",
                 exposure=None, settings_dialog=False, backend="auto"):
-    """Open a camera. Tries each backend, first with the requested format and frame rate, then with
-    the camera's own defaults (virtual cameras often refuse a forced format).
+    """Open a camera with the given mode.
 
-    The pixel format is set before the size: many USB webcams only reach 30 fps at 1280x720
-    with compressed MJPG; uncompressed YUY2 at that size is limited by USB 2.0 to about 10 fps."""
+    Many USB webcams only reach 30 fps at 1280x720 with compressed MJPG;
+    uncompressed YUY2 at that size is limited by USB 2.0 to about 10 fps."""
     _quiet()
-    cap = None
-    for be in _backends(backend):
-        for force in (True, False):
-            cap = _try_open(index, be, width, height, fps, pixel_format, force)
-            if cap is not None:
-                break
-        if cap is not None:
-            break
-    if cap is None:
-        raise SystemExit(f"Camera {index} gives no frames (backend {backend}). Run with --list-cameras to see "
-                         "which cameras work, then use --camera and --backend as listed.")
-    if not force:
-        print(f"  camera did not accept format {pixel_format} / {fps:g} fps, using its defaults")
+    cap, be = _open_any(index, backend, width, height, fps, pixel_format)
     if exposure is not None:
         cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.25)   # 0.25 = manual (0.75 = automatic)
         cap.set(cv2.CAP_PROP_EXPOSURE, exposure)
@@ -144,21 +162,89 @@ def open_camera(index=DEFAULT_CAMERA, width=None, height=None, fps=30, pixel_for
         cap.set(cv2.CAP_PROP_SETTINGS, 1)
     ok, frame = cap.read()
     h, w = frame.shape[:2]
-
-    # measure what the camera really delivers
-    n, t0 = 0, time.perf_counter()
-    while n < 20 and cap.read()[0]:
-        n += 1
-    measured = n / max(time.perf_counter() - t0, 1e-6)
+    measured = measure_fps(cap)
+    reported = cap.get(cv2.CAP_PROP_FPS)
     exp = "auto" if exposure is None else f"{cap.get(cv2.CAP_PROP_EXPOSURE):g}"
-    print(f"Camera {index} ({be}): {w}x{h}, format {fourcc_str(cap)}, {cap.get(cv2.CAP_PROP_FPS):.0f} fps "
-          f"requested/reported, {measured:.1f} fps measured, exposure {exp}")
+    print(f"Camera {index} ({be}): {w}x{h}, format {fourcc_str(cap)}, {reported:.0f} fps reported, "
+          f"{measured:.1f} fps measured, exposure {exp}")
     if width and height and (w, h) != (width, height):
         print(f"  asked for {width}x{height}, the camera delivers {w}x{h}")
-    if measured < 0.75 * (fps or 30):
-        print("  The camera delivers fewer frames than requested. Usual causes: the format is not MJPG "
-              "(try --format MJPG), or the exposure is too long in dim light (more light, or --exposure -6).")
+    if reported > 0 and measured < 0.75 * reported:
+        print("  The camera delivers fewer frames than it reports. Usual cause: the exposure is too long "
+              "in dim light (more light, or --exposure -6).")
     return cap
+
+
+# ---------- choosing the fastest mode ----------
+
+MODES_FILE = HERE / "camera_modes.json"
+# common webcam sizes, small to large
+CANDIDATE_SIZES = [(320, 240), (424, 240), (640, 360), (640, 480), (800, 448), (800, 600),
+                   (848, 480), (960, 540), (1024, 576), (1280, 720)]
+
+
+def calib_path(size):
+    """Each resolution needs its own calibration: other resolutions are often a crop, not a scaled copy."""
+    return HERE / f"camera_calib_{size[0]}x{size[1]}.json"
+
+
+def parse_resolution(text):
+    try:
+        w, h = (int(v) for v in text.lower().split("x"))
+        return w, h
+    except ValueError:
+        raise SystemExit(f"--resolution must look like 640x480, not {text!r}")
+
+
+def probe_modes(index, backend, pixel_format, exposure):
+    """Try each candidate size at the highest frame rate and measure what the camera really delivers."""
+    _quiet()
+    cap, be = _open_any(index, backend, None, None, None, pixel_format)
+    if exposure is not None:
+        cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.25)
+        cap.set(cv2.CAP_PROP_EXPOSURE, exposure)
+    print(f"Measuring the modes of camera {index} ({be}), this takes a few seconds ...")
+    modes = {}
+    for w, h in CANDIDATE_SIZES:
+        _apply_mode(cap, w, h, 120, pixel_format)
+        ok = False
+        for _ in range(5):                       # let the camera settle after the switch
+            ok, frame = cap.read()
+        if not ok:
+            continue
+        size = (frame.shape[1], frame.shape[0])
+        if size != (w, h):
+            continue                             # size not supported, camera picked another one
+        fps = measure_fps(cap, 30, 2.0)
+        modes[size] = {"width": w, "height": h, "fps": round(fps, 1), "format": fourcc_str(cap),
+                       "reported_fps": round(cap.get(cv2.CAP_PROP_FPS), 1)}
+        print(f"  {w}x{h}  {fps:5.1f} fps measured  ({modes[size]['format']}, {modes[size]['reported_fps']:g} reported)")
+    cap.release()
+    if not modes:
+        raise SystemExit("Could not measure any mode. Use --resolution to choose one yourself.")
+    modes = list(modes.values())
+    # highest frame rate wins; among modes within 10 % of it, the largest image (bigger markers, better angle)
+    top = max(m["fps"] for m in modes)
+    best = max((m for m in modes if m["fps"] >= 0.9 * top), key=lambda m: m["width"] * m["height"])
+    return modes, best
+
+
+def choose_mode(args):
+    """Resolution and frame rate to request: from --resolution, or the fastest measured mode
+    (measured once and stored in camera_modes.json; --probe measures again)."""
+    if args.resolution:
+        w, h = parse_resolution(args.resolution)
+        return w, h, args.fps or 120          # 120: ask for the most, the driver gives what it can
+    key = f"{args.backend}:{args.camera}"
+    data = json.loads(MODES_FILE.read_text()) if MODES_FILE.exists() else {}
+    if args.probe or key not in data:
+        modes, best = probe_modes(args.camera, args.backend, args.format, args.exposure)
+        data[key] = {"modes": modes, "best": best}
+        MODES_FILE.write_text(json.dumps(data, indent=2))
+    best = data[key]["best"]
+    print(f"Fastest mode: {best['width']}x{best['height']} at {best['fps']:g} fps "
+          "(from camera_modes.json; --probe to measure again, --resolution WxH to choose)")
+    return best["width"], best["height"], args.fps or round(best["fps"])
 
 
 class FrameGrabber:

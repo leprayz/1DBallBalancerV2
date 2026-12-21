@@ -22,15 +22,16 @@ python calibrate.py --list-cameras
 
 lists the video devices by name and every camera that delivers frames, with the options to use, for example `--backend msmf --camera 0`. Pass the same `--camera` and `--backend` to both scripts.
 
-A DSLR through Canon EOS Webcam Utility (or another virtual camera) works too: start the utility and switch the camera on first, and close every other program that might use it. Virtual cameras sometimes appear only with `--backend msmf`. If one doesn't accept MJPG or 30 fps, the script falls back to its defaults and says so.
+A DSLR through Canon EOS Webcam Utility (or another virtual camera) works too: start the utility and switch the camera on first, and close every other program that might use it. Virtual cameras sometimes appear only with `--backend msmf`. If one doesn't accept MJPG or the frame rate, the script falls back to its defaults and says so.
 
-## Frame rate
+## Resolution and frame rate
 
-At startup both scripts print what the camera really delivers, for example `1280x720, format MJPG, 30 fps requested/reported, 29.8 fps measured`. The tracker shows `camera wait` and `processing` time per frame: if camera wait is the big number, the camera is the limit, not the computer.
+By default both scripts use the camera's fastest mode. The first start measures every common resolution (MJPG, as many fps as the camera gives) and stores the result in `camera_modes.json`; after that the stored mode is used. The highest frame rate wins, and among modes with about the same rate the largest image. `--probe` measures again, `--resolution 1280x720` picks one yourself.
 
-- The scripts ask for MJPG at 30 fps. Uncompressed YUY2 at 1280x720 only reaches about 10 fps over USB 2.0.
-- In dim light webcams lengthen the exposure and drop to 15 fps or less. More light helps; `--exposure -6` (1/64 s) or `-7` fixes the exposure, `--camera-settings` opens the driver dialog.
-- Lower resolution is faster too (`--width 640 --height 480`), but needs its own calibration.
+- Every resolution needs its own calibration (`camera_calib_<W>x<H>.json`), because many webcams crop the image at some resolutions instead of scaling it. `calibrate.py` uses the same mode as the tracker, so running it once is enough. The tracker tells you the exact command if a calibration is missing.
+- Lower resolution means smaller markers in the image. The tracker shows the marker size in px and warns below 20 px: then move the camera closer or choose a larger `--resolution`.
+- In dim light webcams lengthen the exposure and lose frames. More light helps; `--exposure -6` (1/64 s) or `-7` fixes the exposure, `--camera-settings` opens the driver dialog.
+- At startup the scripts print the mode the camera really delivers and the measured fps.
 
 ## 1. Calibrate the camera
 
@@ -43,11 +44,11 @@ python calibrate.py
 - The corners turn coloured when the board is found. Press **SPACE** to keep the frame.
 - Collect 15 to 25 frames: board tilted in different directions, near and far, in all corners of the image. The blue outlines show where you already have frames.
 - Hold the board still while capturing, motion blur spoils the result. **U** removes the last frame.
-- Press **C** to calibrate. Frames that fit much worse than the rest are dropped automatically before the final result is written to `camera_calib.json`. An RMS error below about 0.5 px is good, above 1 px something is wrong (square size, bent board, blur).
+- Press **C** to calibrate. Frames that fit much worse than the rest are dropped automatically before the final result is written to `camera_calib_<W>x<H>.json`. An RMS error below about 0.5 px is good, above 1 px something is wrong (square size, bent board, blur).
 - Every captured frame is saved in `calib_frames/<date_time>/`. To redo the calculation without capturing again: `python calibrate.py --from-frames calib_frames\<date_time>`.
 - **Q** quits.
 
-Both scripts use camera 1 by default, which is normally the external USB webcam (0 is the built-in laptop camera). `python calibrate.py --list-cameras` shows which cameras exist; pick another one with `--camera 2` and so on. Other resolution: `--width 640 --height 480`. The tracker has to run at the same resolution as the calibration, so calibrate again if you change it. Moving the camera does not need a new calibration, changing the focus or zoom does.
+Both scripts use camera 1 by default, which is normally the external USB webcam (0 is the built-in laptop camera). `python calibrate.py --list-cameras` shows which cameras exist; pick another one with `--camera 2` and so on. The tracker has to run at the same resolution as the calibration. Moving the camera does not need a new calibration, changing the focus or zoom does.
 
 ## 2. Run the tracker
 
@@ -83,5 +84,6 @@ All options: `python tracker.py --help`.
 | `calibrate.py` | checkerboard calibration from the live camera |
 | `tracker.py` | marker detection, beam angle, ball position |
 | `common.py` | opening the camera, reading and writing the calibration |
-| `camera_calib.json` | calibration result (not in git, it belongs to one camera) |
+| `camera_calib_<W>x<H>.json` | calibration for one resolution (not in git, it belongs to one camera) |
+| `camera_modes.json` | measured camera modes (not in git) |
 | `tracker_settings.json` | zero offset and ball colour (not in git) |

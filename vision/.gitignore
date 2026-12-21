@@ -1,5 +1,6 @@
 # machine-specific results
-camera_calib.json
+camera_calib*.json
+camera_modes.json
 tracker_settings.json
 *.csv
 calib_frames/

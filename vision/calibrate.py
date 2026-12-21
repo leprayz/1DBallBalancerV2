@@ -15,7 +15,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from common import DEFAULT_CALIB, HERE, add_camera_args, list_cameras, open_camera, put_text, save_calibration
+from common import HERE, add_camera_args, calib_path, choose_mode, list_cameras, open_camera, put_text, save_calibration
 
 MIN_FRAMES = 10
 
@@ -109,12 +109,11 @@ def load_frames(folder, pattern, obj):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     add_camera_args(ap)
-    ap.add_argument("--width", type=int, default=1280, help="requested frame width")
-    ap.add_argument("--height", type=int, default=720, help="requested frame height")
     ap.add_argument("--cols", type=int, default=9, help="inner corners along the long side (default 9)")
     ap.add_argument("--rows", type=int, default=6, help="inner corners along the short side (default 6)")
     ap.add_argument("--square", type=float, default=25.0, help="square size in mm (default 25)")
-    ap.add_argument("--out", default=str(DEFAULT_CALIB), help="output file")
+    ap.add_argument("--out", help="output file (default camera_calib_<W>x<H>.json, which the tracker picks up "
+                                  "automatically at that resolution)")
     ap.add_argument("--from-frames", metavar="FOLDER",
                     help="calibrate from frames saved by an earlier run (calib_frames/<time>) instead of the camera")
     args = ap.parse_args()
@@ -127,6 +126,7 @@ def main():
 
     if args.from_frames:
         obj_points, img_points, size = load_frames(args.from_frames, pattern, obj)
+        args.out = args.out or str(calib_path(size))
         if len(img_points) < MIN_FRAMES:
             raise SystemExit(f"need at least {MIN_FRAMES} usable frames")
         run_calibration(obj_points, img_points, size, args)
@@ -134,8 +134,12 @@ def main():
 
     # every captured frame is saved, so a calibration can be redone later with --from-frames
     frame_dir = HERE / "calib_frames" / time.strftime("%Y%m%d_%H%M%S")
-    cap = open_camera(args.camera, args.width, args.height, args.fps, args.format, args.exposure, args.camera_settings,
+    width, height, fps = choose_mode(args)
+    cap = open_camera(args.camera, width, height, fps, args.format, args.exposure, args.camera_settings,
                       args.backend)
+    ok, frame = cap.read()
+    args.out = args.out or str(calib_path((frame.shape[1], frame.shape[0])))
+    print(f"Calibrating at {frame.shape[1]}x{frame.shape[0]}, result goes to {args.out}")
 
     obj_points, img_points, frames = [], [], []
     image_size = None
