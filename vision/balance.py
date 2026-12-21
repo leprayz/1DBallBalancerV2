@@ -226,9 +226,10 @@ def main():
                 continue
             dash.add(now - t_start, pos, setpoint, ctl.cmd, angle)
             if 0 in res["markers"] and 1 in res["markers"]:
-                dash.beam_line = (res["markers"][0]["center_px"], res["markers"][1]["center_px"])
                 if trk.beam_len:
                     dash.beam_len = trk.beam_len
+                dash.to_mm = lambda px, r=res: trk.ball_position({"center_px": px}, r["markers"], r["frame3d"])
+                dash.beam_line = (res["markers"][0]["center_px"], res["markers"][1]["center_px"])
             key, closed = dash.draw(frame, res, {
                 "mode": ctl.mode, "ball": pos, "rms": rms, "cmd": ctl.cmd, "level": est.level, "fps": fps,
                 "latency": (done - t_img) * 1000, "setpoint": setpoint, "pred": ctl.pred,

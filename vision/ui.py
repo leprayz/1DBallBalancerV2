@@ -76,6 +76,7 @@ class Dashboard:
         self.sp_slider = Slider("setpoint", "setpoint", -120.0, 120.0, "{:+.0f} mm")
         self.beam_line = None                         # image points of the left and right end, for clicks
         self.beam_len = 400.0
+        self.to_mm = None                             # image point -> position along the beam in mm
         self.cam_rect = None                          # where the camera picture is: x, y, w, h
         self.cam_scale = 1.0
         self.full = False
@@ -110,10 +111,9 @@ class Dashboard:
                 return
             cx, cy, cw, ch = self.cam_rect
             if cx <= x < cx + cw and cy <= y < cy + ch:
-                a, b = self.beam_line
-                p = np.array([x - cx, y - cy], float) / self.cam_scale
-                f = np.dot(p - a, b - a) / max(np.dot(b - a, b - a), 1e-6)
-                self.events.append(("setpoint", (f - 0.5) * self.beam_len))
+                mm = self.to_mm(np.array([x - cx, y - cy], float) / self.cam_scale)
+                if mm is not None:
+                    self.events.append(("setpoint", mm))
         elif ev == cv2.EVENT_MOUSEMOVE and self.drag is not None and flags & cv2.EVENT_FLAG_LBUTTON:
             self._slide(self.drag, x)
         elif ev == cv2.EVENT_LBUTTONUP:
@@ -208,8 +208,15 @@ class Dashboard:
         if self.beam_line is not None:
             a, b = self.beam_line
             cv2.line(view, tuple(np.int32(a * k)), tuple(np.int32(b * k)), BEAM, 1, cv2.LINE_AA)
-            sp = np.int32((a + (st["setpoint"] / self.beam_len + 0.5) * (b - a)) * k)
-            cv2.drawMarker(view, (int(sp[0]), int(sp[1]) - self.px(75)), ACCENT, cv2.MARKER_TRIANGLE_DOWN,
+            # the setpoint, a little above the ball: moved along the beam until the tracker would read that position
+            # there (the camera looks at an angle, so the middle in mm is not the middle in the picture)
+            sp = (a + b) / 2 - (0, self.px(75) / k)
+            for _ in range(4):
+                mm = self.to_mm(sp)
+                if mm is None:
+                    break
+                sp = sp + (st["setpoint"] - mm) / self.beam_len * (b - a)
+            cv2.drawMarker(view, tuple(np.int32(sp * k)), ACCENT, cv2.MARKER_TRIANGLE_DOWN,
                            self.px(26), max(2, self.px(3)), cv2.LINE_AA)
 
     def render(self, frame, res, st, params):
