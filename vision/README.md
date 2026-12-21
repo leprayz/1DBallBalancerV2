@@ -14,6 +14,14 @@ pip install -r requirements.txt
 
 If OpenCV was installed before, `pip uninstall opencv-python` first, so only one OpenCV package is installed.
 
+## Frame rate
+
+At startup both scripts print what the camera really delivers, for example `1280x720, format MJPG, 30 fps requested/reported, 29.8 fps measured`. The tracker shows `camera wait` and `processing` time per frame: if camera wait is the big number, the camera is the limit, not the computer.
+
+- The scripts ask for MJPG at 30 fps. Uncompressed YUY2 at 1280x720 only reaches about 10 fps over USB 2.0.
+- In dim light webcams lengthen the exposure and drop to 15 fps or less. More light helps; `--exposure -6` (1/64 s) or `-7` fixes the exposure, `--camera-settings` opens the driver dialog.
+- Lower resolution is faster too (`--width 640 --height 480`), but needs its own calibration.
+
 ## 1. Calibrate the camera
 
 Printed checkerboard: 7 x 10 squares of 25 mm, that is 9 x 6 inner corners (the defaults). Glue it to something flat.

@@ -15,7 +15,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from common import DEFAULT_CALIB, HERE, DEFAULT_CAMERA, list_cameras, open_camera, put_text, save_calibration
+from common import DEFAULT_CALIB, HERE, add_camera_args, list_cameras, open_camera, put_text, save_calibration
 
 MIN_FRAMES = 10
 
@@ -108,9 +108,7 @@ def load_frames(folder, pattern, obj):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--camera", type=int, default=DEFAULT_CAMERA,
-                    help=f"camera index (default {DEFAULT_CAMERA}, the external webcam; 0 is usually the laptop camera)")
-    ap.add_argument("--list-cameras", action="store_true", help="list the available cameras and exit")
+    add_camera_args(ap)
     ap.add_argument("--width", type=int, default=1280, help="requested frame width")
     ap.add_argument("--height", type=int, default=720, help="requested frame height")
     ap.add_argument("--cols", type=int, default=9, help="inner corners along the long side (default 9)")
@@ -136,7 +134,7 @@ def main():
 
     # every captured frame is saved, so a calibration can be redone later with --from-frames
     frame_dir = HERE / "calib_frames" / time.strftime("%Y%m%d_%H%M%S")
-    cap = open_camera(args.camera, args.width, args.height)
+    cap = open_camera(args.camera, args.width, args.height, args.fps, args.format, args.exposure, args.camera_settings)
 
     obj_points, img_points, frames = [], [], []
     image_size = None

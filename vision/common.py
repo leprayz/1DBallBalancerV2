@@ -2,6 +2,7 @@
 
 import json
 import sys
+import time
 from pathlib import Path
 
 import cv2
@@ -35,23 +36,67 @@ def list_cameras(max_index=6):
     print("Use --camera <number>. To see which one is which, start a script with each number.")
 
 
-def open_camera(index=DEFAULT_CAMERA, width=None, height=None, fps=None):
-    """Open a webcam. On Windows DirectShow is used, which opens much faster than the default backend."""
+def add_camera_args(ap):
+    """Command-line options for the camera, shared by all scripts."""
+    ap.add_argument("--camera", type=int, default=DEFAULT_CAMERA,
+                    help=f"camera index (default {DEFAULT_CAMERA}, the external webcam; 0 is usually the laptop camera)")
+    ap.add_argument("--list-cameras", action="store_true", help="list the available cameras and exit")
+    ap.add_argument("--fps", type=float, default=30, help="requested frame rate (default 30)")
+    ap.add_argument("--format", default="MJPG",
+                    help="pixel format requested from the camera (default MJPG; YUY2 is uncompressed and "
+                         "often only 5-10 fps at 1280x720 over USB 2.0)")
+    ap.add_argument("--exposure", type=float,
+                    help="manual exposure. On Windows a power of two in seconds: -5 = 1/32 s, -6 = 1/64 s, "
+                         "-7 = 1/128 s. Shorter exposure = sharper and faster, but darker. Default: automatic")
+    ap.add_argument("--camera-settings", action="store_true",
+                    help="open the camera driver's settings dialog (Windows), e.g. to switch off auto exposure")
+
+
+def fourcc_str(cap):
+    code = int(cap.get(cv2.CAP_PROP_FOURCC))
+    s = "".join(chr((code >> 8 * k) & 0xFF) for k in range(4))
+    return s if s.isprintable() and s.strip() else f"0x{code:08x}"
+
+
+def open_camera(index=DEFAULT_CAMERA, width=None, height=None, fps=30, pixel_format="MJPG",
+                exposure=None, settings_dialog=False):
+    """Open a webcam. On Windows DirectShow is used, which opens faster and lets us choose the format.
+
+    The pixel format is set before the size: many USB webcams only reach 30 fps at 1280x720
+    with compressed MJPG; uncompressed YUY2 at that size is limited by USB 2.0 to about 10 fps."""
     cap = cv2.VideoCapture(index, _backend())
     if not cap.isOpened():
         cap = cv2.VideoCapture(index)
     if not cap.isOpened():
         raise SystemExit(f"Could not open camera {index}. Run with --list-cameras to see which exist.")
+    if pixel_format:
+        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*pixel_format[:4].ljust(4)))
     if width and height:
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
     if fps:
         cap.set(cv2.CAP_PROP_FPS, fps)
+    if exposure is not None:
+        cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.25)   # 0.25 = manual (0.75 = automatic)
+        cap.set(cv2.CAP_PROP_EXPOSURE, exposure)
+    if settings_dialog:
+        cap.set(cv2.CAP_PROP_SETTINGS, 1)
     ok, frame = cap.read()
     if not ok:
         raise SystemExit(f"Camera {index} opened but delivers no frames.")
     h, w = frame.shape[:2]
-    print(f"Camera {index}: {w}x{h} @ {cap.get(cv2.CAP_PROP_FPS):.0f} fps (reported)")
+
+    # measure what the camera really delivers
+    n, t0 = 0, time.perf_counter()
+    while n < 20 and cap.read()[0]:
+        n += 1
+    measured = n / max(time.perf_counter() - t0, 1e-6)
+    exp = "auto" if exposure is None else f"{cap.get(cv2.CAP_PROP_EXPOSURE):g}"
+    print(f"Camera {index}: {w}x{h}, format {fourcc_str(cap)}, {cap.get(cv2.CAP_PROP_FPS):.0f} fps requested/reported, "
+          f"{measured:.1f} fps measured, exposure {exp}")
+    if measured < 0.75 * (fps or 30):
+        print("  The camera delivers fewer frames than requested. Usual causes: the format is not MJPG "
+              "(try --format MJPG), or the exposure is too long in dim light (more light, or --exposure -6).")
     return cap
 
 

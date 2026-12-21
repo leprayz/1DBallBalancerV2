@@ -22,7 +22,7 @@ import time
 import cv2
 import numpy as np
 
-from common import DEFAULT_CALIB, DEFAULT_CAMERA, list_cameras, HERE, load_calibration, open_camera, put_text
+from common import DEFAULT_CALIB, add_camera_args, list_cameras, HERE, load_calibration, open_camera, put_text
 
 SETTINGS_FILE = HERE / "tracker_settings.json"
 
@@ -367,9 +367,7 @@ def read_tuning(tracker):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--camera", type=int, default=DEFAULT_CAMERA,
-                    help=f"camera index (default {DEFAULT_CAMERA}, the external webcam; 0 is usually the laptop camera)")
-    ap.add_argument("--list-cameras", action="store_true", help="list the available cameras and exit")
+    add_camera_args(ap)
     ap.add_argument("--width", type=int, help="frame width (default: size from the calibration)")
     ap.add_argument("--height", type=int, help="frame height (default: size from the calibration)")
     ap.add_argument("--calib", default=str(DEFAULT_CALIB), help="calibration file from calibrate.py")
@@ -402,7 +400,7 @@ def main():
     tracker = BeamTracker(K, dist, args.marker_mm, args.ids, hsv, args.track_mm, args.hold_base, args.hold_beam)
     tracker.zero_offset = settings.get("zero_offset_deg", 0.0)
 
-    cap = open_camera(args.camera, width, height)
+    cap = open_camera(args.camera, width, height, args.fps, args.format, args.exposure, args.camera_settings)
     ok, frame = cap.read()
     if calib_size and (frame.shape[1], frame.shape[0]) != tuple(calib_size):
         raise SystemExit(f"Camera delivers {frame.shape[1]}x{frame.shape[0]} but the calibration was made at "
@@ -417,21 +415,28 @@ def main():
     print(__doc__)
     tuning = False
     t0 = last = time.perf_counter()
-    fps = 0.0
+    fps = wait_ms = proc_ms = 0.0
+    proc_start = None
     while True:
+        t_read = time.perf_counter()
+        if proc_start is not None:   # everything since the last frame arrived: detection, drawing, display
+            proc_ms = 0.9 * proc_ms + 0.1 * (t_read - proc_start) * 1000
         ok, frame = cap.read()
         if not ok:
             print("Camera stopped delivering frames.")
             break
         now = time.perf_counter()
+        wait_ms = 0.9 * wait_ms + 0.1 * (now - t_read) * 1000   # time spent waiting for the camera
         fps = 0.9 * fps + 0.1 / max(now - last, 1e-6)
-        last = now
+        last = proc_start = now
         if tuning and not (window_open("ball tuning") and read_tuning(tracker)):
             tuning = False  # closed with the X button; the values set so far are kept
 
         res = tracker.process(frame)
         view = tracker.draw(frame, res)
-        put_text(view, f"{fps:4.1f} fps", (view.shape[1] - 110, 30))
+        # if "camera wait" is the large number, the camera is the limit; if "processing" is, the computer is
+        put_text(view, f"{fps:4.1f} fps  camera wait {wait_ms:3.0f} ms  processing {proc_ms:3.0f} ms",
+                 (view.shape[1] - 470, 30), 0.55)
         put_text(view, "Z zero  X clear  T tune ball  S save  Q quit", (10, view.shape[0] - 15), 0.5)
         cv2.imshow("tracker", view)
         if tuning:
