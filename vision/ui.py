@@ -54,7 +54,7 @@ class Dashboard:
         self.sliders = [
             Slider("P  (deg per mm)", "kp", 0.03, 0.6, "{:.3f}", log=True),
             Slider("D  (deg per mm/s)", "kd", 0.01, 0.25, "{:.3f}", log=True),
-            Slider("I  (deg per mm*s)", "ki", 0.0, 0.15, "{:.3f}"),
+            Slider("I  (deg per mm*s)", "ki", 0.0, 0.25, "{:.3f}"),
             Slider("setpoint smoothing", "ref_tau", 0.1, 1.5, "{:.2f} s"),
             Slider("max tilt", "limit", 2.0, 10.0, "{:.1f} deg"),
             Slider("unbalance learning", "imb_std", 0.0, 1.0, "{:.2f}"),
@@ -194,11 +194,13 @@ class Dashboard:
         # setpoint slider and buttons under the camera
         self._slider(img, self.sp_slider, st["setpoint"], 30, 540, 612)
         bx, by = 16, 570
-        self._button(img, "pause", "Pause" if state != "paused" else "Start", bx, by, 100, active=state != "paused")
-        self._button(img, "center", "Centre", bx + 110, by, 100)
-        self._button(img, "sine", "Sine demo", bx + 220, by, 110, active=st.get("demo") == "sine")
-        self._button(img, "steps", "Step demo", bx + 340, by, 110, active=st.get("demo") == "steps")
-        self._button(img, "learn", "Learn ball", bx + 460, by, 120, active=st.get("demo") == "learn")
+        self._button(img, "pause", "Pause" if state != "paused" else "Start", bx, by, 70, active=state != "paused")
+        self._button(img, "center", "Centre", bx + 78, by, 74)
+        self._button(img, "sine", "Sine demo", bx + 160, by, 98, active=st.get("demo") == "sine")
+        self._button(img, "steps", "Step demo", bx + 266, by, 98, active=st.get("demo") == "steps")
+        self._button(img, "learn", "Learn ball", bx + 372, by, 98, active=st.get("demo") == "learn")
+        self._button(img, "tune", "Stop tuning" if st.get("tuning") else "Auto-tune", bx + 478, by, 104,
+                     active=bool(st.get("tuning")))
         self._button(img, "quit", "Quit", bx + 590, by, 50, color=(50, 50, 110))
         text(img, "keys: A/D setpoint  C centre  P pause  Q quit", (bx, by + 60), 0.45, DIM)
         pat = st.get("pattern")
@@ -207,6 +209,9 @@ class Dashboard:
                       "compensated", (bx, by + 90), 0.45, BALL)
         else:
             text(img, "ball pattern: not measured (press Learn ball)", (bx, by + 90), 0.45, DIM)
+
+        if st.get("note"):
+            text(img, st["note"], (bx, by + 120), 0.45, ACCENT if st.get("tuning") else BALL)
 
         # tuning sliders
         cv2.rectangle(img, (x, 506), (W - 16, H - 16), PANEL, -1)

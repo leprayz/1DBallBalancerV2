@@ -8,7 +8,8 @@ Run beam_calibrate.py once first. The model and the controller are in control.py
 
 Dashboard: click on the beam (or drag the setpoint slider) to move the ball; Pause holds the beam level;
 Sine / Step demo move the setpoint automatically; the sliders tune the controller live (they are saved
-when you quit). Keys: A / D setpoint -/+ 10 mm, C centre, P pause, Q / ESC quit.
+when you quit). Auto-tune finds P, I and D by itself (a few minutes of setpoint steps); touching any
+control stops it. Keys: A / D setpoint -/+ 10 mm, C centre, P pause, Q / ESC quit.
 """
 
 import argparse
@@ -21,6 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
+from autotune import AutoTuner
 from beam_link import BALANCE_SETTINGS, Beam, open_camera_and_calib
 from common import add_camera_args
 from control import DEFAULTS, Controller, StepperModel
@@ -52,6 +54,7 @@ def main():
     ap.add_argument("--marker-mm", type=float, default=20.0)
     ap.add_argument("--setpoint", type=float, default=0.0, help="ball position to hold, mm from the middle")
     ap.add_argument("--demo", choices=["sine", "steps"], help="start with a moving setpoint")
+    ap.add_argument("--auto-tune", action="store_true", help="tune the PID gains right after the start")
     ap.add_argument("--seconds", type=float, help="stop after this long")
     ap.add_argument("--log", help="CSV log of every frame")
     ap.add_argument("--no-display", action="store_true")
@@ -94,6 +97,8 @@ def main():
     setpoint = args.setpoint
     demo = Demo(args.demo, time.perf_counter()) if args.demo else None
     paused = False
+    tuner = None
+    note = None                      # last message of the auto-tuner
     dash = None
     if not args.no_display:
         from ui import Dashboard
@@ -155,10 +160,18 @@ def main():
                 ctl = Controller(p, stepper)
                 ctl.cmd = a0
                 print(f"beam at {a0:+.2f} deg, balancing")
+                if args.auto_tune:
+                    tuner, demo = AutoTuner(ctl, now), None
                 continue
 
             if demo is not None:
                 setpoint = demo.setpoint(now)
+            if tuner is not None:
+                setpoint = tuner.step(now, pos if fresh else None)
+                note = tuner.message
+                if tuner.done:
+                    print(note)
+                    tuner = None
             if paused:
                 ctl.pause(now)
             else:
@@ -187,6 +200,9 @@ def main():
                     if mt != live_mtime:
                         live_mtime = mt
                         new = json.loads(Path(args.live).read_text())
+                        if tuner is not None:
+                            tuner.cancel(now)
+                            tuner, note = None, tuner.message
                         if "setpoint" in new:
                             setpoint = float(new.pop("setpoint"))
                         if "demo" in new:
@@ -222,10 +238,17 @@ def main():
                 "mode": ctl.mode, "ball": pos, "rms": rms, "cmd": ctl.cmd, "level": est.level, "fps": fps,
                 "latency": (done - t_img) * 1000, "setpoint": setpoint, "pred": ctl.pred,
                 "demo": demo.kind if demo else None, "gains": (ctl.kp, ctl.kd, ctl.ki),
+                "tuning": tuner is not None, "note": note + (f"  (trial {tuner.trial + 1})" if tuner else "") if note else None,
                 "pattern": ctl.pattern.fit if ctl.pattern_on else None}, p)
             if closed or key in (ord("q"), 27):
                 break
-            for kind, val in dash.poll():
+            events = dash.poll()
+            if tuner is not None and (events or key in (ord("a"), ord("d"), ord("c"), ord("p"))):
+                tuner.cancel(now)                 # any control stops the tuning
+                tuner, note = None, tuner.message
+                print(note)
+                events = [e for e in events if e != ("button", "tune")]
+            for kind, val in events:
                 if kind == "setpoint":
                     setpoint, demo = max(-120.0, min(120.0, val)), None
                 elif kind == "param":
@@ -246,6 +269,8 @@ def main():
                         demo = None if (demo and demo.kind == val) else Demo(val, now)
                     elif val == "learn":
                         demo = Demo("learn", now)
+                    elif val == "tune":
+                        paused, demo, tuner = False, None, AutoTuner(ctl, now)
             if key == ord("q"):
                 break
             if key == ord("a"):
@@ -259,6 +284,8 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        if tuner is not None:
+            tuner.cancel(time.perf_counter())     # do not save gains that were only being tried
         if ctl is not None:
             beam.target(to_stepper(ctl.est.level))
             time.sleep(0.3)

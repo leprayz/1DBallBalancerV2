@@ -99,7 +99,9 @@ And balance:
 python balance.py --port COM6
 ```
 
-The dashboard shows the camera with the beam, the ball, the setpoint and the predicted ball position; live plots of ball position / setpoint and commanded / measured beam angle; the error rms over the last 10 s, frame rate and delay. Click on the beam (or drag the setpoint slider) to move the ball. Buttons: Pause (beam holds level), Centre, Sine demo, Step demo, Re-learn level, Quit. Sliders: P, I, D, setpoint smoothing, max tilt, unbalance learning; they are saved when you quit. Keys: A / D setpoint, C centre, P pause, Q quit. `--no-display`, `--demo sine|steps`, `--log run.csv`, `--live params.json` (re-read when it changes) and every parameter of `control.py` (`--kp`, `--kd`, ...) work on the command line. `python simulate.py` runs the same controller on a model of the setup.
+The dashboard shows the camera with the beam, the ball, the setpoint and the predicted ball position; live plots of ball position / setpoint and commanded / measured beam angle; the error rms over the last 10 s, frame rate and delay. Click on the beam (or drag the setpoint slider) to move the ball. Buttons: Pause (beam holds level), Centre, Sine demo, Step demo, Learn ball, Auto-tune, Quit. Sliders: P, I, D, setpoint smoothing, max tilt, unbalance learning; they are saved when you quit. Keys: A / D setpoint, C centre, P pause, Q quit. `--no-display`, `--demo sine|steps`, `--log run.csv`, `--live params.json` (re-read when it changes) and every parameter of `control.py` (`--kp`, `--kd`, ...) work on the command line. `python simulate.py` runs the same controller on a model of the setup.
+
+**Auto-tune** (button, or `--auto-tune` at the start) finds P, I and D by itself in about 4-6 minutes: it sends the ball to +30, -30 and 0 mm again and again with different gains, keeps what follows better, and at the end compares the winner with the original gains three times. The new gains are used only if they are better there too. Press Learn ball first and let it finish. Any control stops the tuning and brings the old gains back; so does losing the ball for 15 s. `python simulate.py --auto-tune` shows a run on the simulated ball.
 
 How it works (control.py): the firmware's motion planner is mirrored on the laptop, so the beam angle is known for every instant (past and the next ~100 ms) without waiting for the camera; the stepper position the board reports keeps the mirror honest. Each frame carries the time its picture was taken; a Kalman filter integrates the ball model (gain, rolling friction, level, ball unbalance) with that beam-angle history up to the picture, so late or dropped frames are just longer steps. The state is then predicted to the moment the beam will react, and a PID (or LQR, `--use-lqr 1`) acts on that prediction, following a smoothed setpoint with acceleration feed-forward, with friction compensation, anti-windup, +-7 deg around level and a rate limit. The tracker uses the stepper angle to predict where the end-cap markers move, so fast beam moves don't lose them.
 
@@ -112,6 +114,7 @@ The wobble comes from the ball: it is not balanced. The beam angle at which it s
 |---|---|
 | `calibrate.py` | checkerboard calibration from the live camera |
 | `tracker.py` | marker detection, beam angle, ball position |
+| `autotune.py` | automatic search for the PID gains |
 | `common.py` | opening the camera, reading and writing the calibration |
 | `camera_calib_<W>x<H>.json` | calibration for one resolution (not in git, it belongs to one camera) |
 | `camera_modes.json` | measured camera modes (not in git) |
