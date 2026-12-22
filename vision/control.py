@@ -9,6 +9,7 @@ Ball on the beam:   x'' = -G * (theta - L(x)) - Fc * sign(x') - d * x'
 Beam: the stepper follows its target with the same acceleration-limited planner as the firmware
 (firmware/balancer), mirrored here, so the beam angle is known at every instant, past and future, without
 waiting for the camera.
+End caps: the ball cannot roll past them, and while it leans on one its motion says nothing about the level.
 Timing: every camera frame carries the time the picture was taken; the estimate is propagated with the
 real beam-angle history between pictures, so late or dropped frames are just longer steps.
 """
@@ -100,6 +101,10 @@ def friction(v, Fc, d, v0=4.0):
     return -Fc * math.tanh(v / v0) - d * v
 
 
+PUSHED = 3          # pictures in a row that do not fit: the ball was pushed
+CAP_ZONE = 15.0     # mm before the end of the track where the ball may touch the end cap
+
+
 class BallEstimator:
     """Extended Kalman filter on [position mm, speed mm/s, level error mm/s^2, ball pattern a, b (deg)].
 
@@ -114,12 +119,14 @@ class BallEstimator:
         self.x = None
         self.t = None
         self.bias_hold = 0.0
+        self.rejected = []               # pictures in a row that did not fit the estimate: (time, position)
 
     def reset(self):
         if self.x is not None:
             self.bias_hold = self.x[2]
         self.x = None
         self.t = None
+        self.rejected = []
 
     def k(self):
         return 2 * math.pi / self.P_["ball_period"]
@@ -135,6 +142,15 @@ class BallEstimator:
         p = self.P_
         return -p["G"] * (th - self.level_at(x[0], x)) + friction(x[1], p["Fc"], p["damp"])
 
+    def stop_at_caps(self, x):
+        """The end caps hold the ball: no position beyond them, no speed into them."""
+        end = self.P_["track_end"]
+        if abs(x[0]) > end:
+            x[0] = math.copysign(end, x[0])
+            if x[0] * x[1] > 0:
+                x[1] = 0.0
+        return x
+
     def _propagate(self, x, P, t0, t1, angle_at, with_cov=True):
         p = self.P_
         G, k = p["G"], self.k()
@@ -146,6 +162,7 @@ class BallEstimator:
             a = self.accel(x, th)
             s, co = math.sin(k * x[0]), math.cos(k * x[0])
             x = np.array([x[0] + x[1] * dt + 0.5 * a * dt * dt, x[1] + a * dt, x[2], x[3], x[4]])
+            self.stop_at_caps(x)
             if with_cov:
                 # d accel / d state
                 dadx = G * k * (x[3] * co - x[4] * s)
@@ -173,16 +190,36 @@ class BallEstimator:
         r = p["meas_std"] ** 2
         S = self.Pm[0, 0] + r
         innov = pos - self.x[0]
-        if abs(innov) > 6 * math.sqrt(S) + 15:          # outlier (wrong blob): ignore this picture
+        if abs(innov) > 6 * math.sqrt(S) + 15:
+            self._reject(t_img, pos)
             return
+        self.rejected = []
         kg = self.Pm[:, 0] / S
+        if abs(pos) > p["track_end"] - CAP_ZONE:        # leaning on an end cap: learn nothing about the level
+            kg[2:] = 0.0
         self.x = self.x + kg * innov
-        self.Pm = self.Pm - np.outer(kg, self.Pm[0, :])
+        A = np.eye(5)
+        A[:, 0] -= kg
+        self.Pm = A @ self.Pm @ A.T + np.outer(kg, kg) * r
         lim = p["G"] * p["bias_range"]
         self.x[2] = max(-lim, min(lim, self.x[2]))
         m = math.hypot(self.x[3], self.x[4])
         if m > p["imb_max"]:
             self.x[3:5] *= p["imb_max"] / m
+
+    def _reject(self, t_img, pos):
+        """The ball is far from where it should be. Once that is a wrong blob, but several pictures in a row
+        mean that somebody pushed it: go on from there, with the level and pattern learned so far."""
+        self.rejected.append((t_img, pos))
+        if len(self.rejected) < PUSHED:
+            return
+        (t0, p0), (t1, p1) = self.rejected[-2:]
+        v = max(-1000.0, min(1000.0, (p1 - p0) / max(t1 - t0, 0.01)))
+        self.x[:2] = pos, v
+        self.stop_at_caps(self.x)
+        self.Pm[:2, :] = self.Pm[:, :2] = 0.0
+        self.Pm[0, 0], self.Pm[1, 1] = self.P_["meas_std"] ** 2, 300.0 ** 2
+        self.rejected = []
 
     def coast(self, t_img, angle_at):
         """No picture of the ball this time: only propagate."""
@@ -201,6 +238,11 @@ class BallEstimator:
         return self.level_at(self.x[0] if self.x is not None else 0.0)
 
 
+NEW_PATH = 75.0     # mm between ball and path: it was pushed, plan a new path from where it is
+NEAR_END = 100.0    # mm from the middle: a ball lost out here is probably at the end cap
+FETCH_S = 4.0       # s the beam tilts to get it back before it goes level
+
+
 class Controller:
     """Decides the beam angle for each picture.
 
@@ -211,6 +253,8 @@ class Controller:
     3. Friction compensation: the commanded tilt is pushed out of the friction dead band (a ball at rest needs
        a little more tilt to start rolling), in the direction the controller wants the ball to accelerate.
     4. The angle is limited around level and changes at a limited rate.
+    After a push the path to the setpoint starts again from the ball. If the ball is lost near an end, the
+    beam tilts for a while so that it rolls back into view.
     """
 
     def __init__(self, p, stepper):
@@ -222,6 +266,8 @@ class Controller:
         self.cmd = p["level"]
         self.mode = "start"
         self.last_ball = -1e9
+        self.at_cap = None               # since when the ball has been at an end cap
+        self.seen = []                   # last two pictures with the ball: (time, position)
         self.last_t = None
         self.pred = None
         self.update_gains()
@@ -245,6 +291,7 @@ class Controller:
         self.pred = None
         if pos is not None:
             self.last_ball = now
+            self.seen = [*self.seen[-1:], (t_img, pos)]
         lvl_known = est.level
 
         if pos is not None:
@@ -255,8 +302,14 @@ class Controller:
             if est.x is not None:
                 est.reset()
                 self.integ = 0.0
-            self.ref = None
-            self._command(now, lvl_known)
+            self.ref = self.at_cap = None
+            back = 0.0
+            if len(self.seen) == 2 and now - self.last_ball < FETCH_S:
+                (t0, p0), (t1, p1) = self.seen
+                gone = p1 + (p1 - p0) / max(t1 - t0, 0.01) * 0.15     # where it was heading
+                if abs(gone) > NEAR_END:
+                    back = math.copysign(p["limit"] + self._more_tilt(now - self.last_ball), gone)
+            self._command(now, lvl_known + back)
             self.mode = "lost"
             return self.cmd
         if est.x is None:
@@ -274,9 +327,10 @@ class Controller:
             a = est.accel(xp, th)
             xp = xp.copy()
             xp[0], xp[1] = xp[0] + xp[1] * 0.005 + 0.5 * a * 2.5e-5, xp[1] + a * 0.005
+            est.stop_at_caps(xp)
         # reference: the setpoint is not jumped to but followed along a smooth path (critically damped,
         # time constant ref_tau), whose acceleration is fed forward as beam angle
-        if self.ref is None:
+        if self.ref is None or abs(xp[0] - self.ref[0]) > NEW_PATH:
             self.ref = [xp[0], 0.0]
         w = 1.0 / max(p["ref_tau"], 0.05)
         r, rd = self.ref
@@ -298,10 +352,20 @@ class Controller:
         fc_deg = (p["Fs"] if abs(xp[1]) < 8 else p["Fc"]) / G
         u += fc_deg * math.tanh(u / 0.6)
         u = max(-p["limit"], min(p["limit"], u))
+        if abs(xp[0]) < p["track_end"] - CAP_ZONE:
+            self.at_cap = None
+        else:
+            self.at_cap = now if self.at_cap is None else self.at_cap
+            u += math.copysign(self._more_tilt(now - self.at_cap), xp[0])
         self.pred = xp[0]
         self._command(now, level + u)
         self.mode = "balance"
         return self.cmd
+
+    @staticmethod
+    def _more_tilt(seconds):
+        """Extra tilt (deg) for a ball that stays at an end cap although the beam tilts the other way."""
+        return max(0.0, min(5.0, 3.0 * (seconds - 0.5)))
 
     def _command(self, now, angle):
         dt = 0.05
@@ -334,6 +398,7 @@ DEFAULTS = {
     # measured model, then live: deg per mm, deg per mm/s, deg per mm*s
     "kp": 0.174, "kd": 0.057, "ki": 0.042,
     # limits
+    "track_end": 160.0,    # mm from the middle where the ball touches an end cap
     "limit": 4.5,          # deg around level (more launches the ball off the end)
     "err_clip": 80.0,      # mm
     "int_clip": 60.0,      # mm*s
