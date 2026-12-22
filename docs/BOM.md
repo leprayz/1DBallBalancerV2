@@ -4,15 +4,15 @@
 
 ## Printed parts
 
-| Part | File | Qty | Material |
-|---|---|---|---|
-| Base plate | [Grundplatte](../STL/Grundplatte_1x.stl) | 1 | PETG |
-| Hub / belt spool | [Nabe](../STL/Nabe_1x.stl) | 1 | PLA |
-| Rod holder | [Stabhalter](../STL/Stabhalter_1x.stl) | 1 | PLA |
-| End cap | [Endkappe](../STL/Endkappe_2x.stl) | 2 | PLA |
-| Spacer | [Distanzring](../STL/Distanzring_4x.stl) | 4 | PLA |
+| Part | File | Qty |
+|---|---|---|
+| Base plate | [Grundplatte](../STL/Grundplatte_1x.stl) | 1 |
+| Hub / belt spool | [Nabe](../STL/Nabe_1x.stl) | 1 |
+| Rod holder | [Stabhalter](../STL/Stabhalter_1x.stl) | 1 |
+| End cap | [Endkappe](../STL/Endkappe_2x.stl) | 2 |
+| Spacer | [Distanzring](../STL/Distanzring_4x.stl) | 4 |
 
-The base plate is 226 x 130 mm and PETG because the motor gets warm. Settings are in [printing.md](printing.md).
+The base plate (226 x 130 mm) is PETG because the motor gets warm, the rest is PLA. Settings are in [printing.md](printing.md).
 
 ## Hardware
 
