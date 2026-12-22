@@ -77,6 +77,7 @@ The blue triangle is the setpoint, the green circle is the ball.
 - **Estimator.** A Kalman filter moves a model of the ball along these angles. Late or missing pictures are just longer steps.
 - **Uneven ball.** No ball is perfectly round, so its balance point changes as it turns. The filter learns this pattern while balancing.
 - **Controller.** A PID acts on where the ball will be 0.12 s ahead and follows a smoothed setpoint with feed-forward and friction compensation.
+- **Pushes.** If the ball is suddenly somewhere else, the filter starts again from there. If it gets lost near an end, the beam tilts it back into view.
 - **Auto-tune.** A Gaussian process fits a surface through all trials and picks the next gains where the error is likely lowest.
 
 ## Problems?

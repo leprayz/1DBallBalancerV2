@@ -12,7 +12,9 @@ Built by **Robert Kruckenhauser** · [LinkedIn](https://www.linkedin.com/in/robe
 ![Inventor](https://img.shields.io/badge/CAD-Inventor_2027-F9B52B)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
-<img src="docs/images/drive.jpg" alt="The balancer: ball on two aluminium rods, blue hub, belt drive and control board" width="900">
+<img src="docs/images/push.webp" alt="A hand pushes the ball to both ends of the beam, and the balancer brings it back" width="900">
+
+<sub>Pushed all the way to both ends, back near the middle in 1.4 and 3 seconds. Real speed.</sub>
 
 [In action](#in-action) · [How it works](#how-it-works) · [What's inside](#whats-inside) · [Mechanics](#mechanics) · [Build it](#build-it)
 
@@ -39,12 +41,16 @@ Auto-tune cut the error left at the end of each step from about 3.7 to 1.4 mm.
 
 ## How it works
 
+<img src="docs/images/setup.jpg" alt="The whole setup: webcam in front, balancer at the back, laptop with the live dashboard" width="900">
+
+That is everything: a webcam, a laptop and the balancer.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/loop_dark.svg">
   <img src="docs/images/loop_light.svg" alt="Control loop: webcam, tracker, estimator, PID, board and motor, beam and ball" width="900">
 </picture>
 
-Camera and motor are about 0.1 s late. A model of the ball and the motor predicts where the ball will be, and the PID acts on that. More in the [software guide](vision/README.md#how-it-works).
+Together, camera and motor are almost 0.2 s late. A model of the ball and the motor predicts where the ball will be, and the PID acts on that. More in the [software guide](vision/README.md#how-it-works).
 
 ## What's inside
 
@@ -59,9 +65,11 @@ Camera and motor are about 0.1 s late. A model of the ball and the motor predict
 
 ## Mechanics
 
-<img src="docs/images/turntable.webp" alt="Turning 3D model of the balancer with the ball rolling on the beam" width="900">
+<img src="docs/images/drive.jpg" alt="The balancer: ball on two aluminium rods, blue hub, belt drive and control board" width="900">
 
 Designed in Inventor ([CAD files](cad)). A 3:1 belt turns the beam on two ball bearings, and all parts print without supports. The motor, board, belt and power supply come from an old Artillery Sidewinder X1.
+
+<img src="docs/images/turntable.webp" alt="Turning 3D model of the balancer with the ball rolling on the beam" width="900">
 
 <img src="docs/images/exploded.jpg" alt="Exploded view of the balancer with all parts named" width="900">
 
