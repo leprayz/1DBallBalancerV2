@@ -1,5 +1,7 @@
 # Printing
 
+![All printed parts in their print orientation](images/printed_parts.jpg)
+
 All parts print without support. I checked this twice: once with a face-by-face overhang check in Inventor, and once with a small layer-slicing script that looks for regions that start in mid-air. The largest remaining unsupported span is the ceiling of the two belt-anchor slots in the hub (5.8 mm, supported on both sides).
 
 Export the parts as STL from Inventor and place them like this:

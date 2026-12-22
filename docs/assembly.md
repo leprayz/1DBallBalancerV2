@@ -2,7 +2,9 @@
 
 Rough order. Nothing here is glued, everything can be taken apart again.
 
-![Drive side](images/drive_front_left.png)
+![Exploded view](images/exploded.jpg)
+
+The belt and the M3 screws are left out of the picture.
 
 ## 1. Cut the rods
 
@@ -49,7 +51,19 @@ The belt is open, not a loop. Each end is wrapped around a printed post inside t
 4. Slide the motor away from the axle in its slots until the belt is tight and gives a low note when you pluck it, then tighten the 4 motor screws. Don't overdo it, PETG and PLA creep under constant load.
 5. Cut the belt tails, leaving about 10 mm.
 
-## 6. Check
+![Drive side](images/drive_front_left.png)
+
+## 6. Wiring
+
+![Wiring](images/wiring.svg)
+
+- Switch the power supply off before you plug or unplug the motor. Pulling the plug under power can destroy the stepper driver.
+- The motor goes into the **X** socket. The driver is set to 1/16 microstepping, the firmware counts on that.
+- Check + and - at the board's power input before you switch on.
+- There is no endstop. The beam angle comes from the camera when the balancer starts.
+- If the beam turns the wrong way, leave the cable alone: `beam_calibrate.py` measures the direction and saves it.
+
+## 7. Check
 
 - Tilt the beam by hand to both ends (+-15 degrees). Nothing should rub, the belt stays in the groove.
 - Roll the ball from end to end. It passes over the rod holder without touching it.
