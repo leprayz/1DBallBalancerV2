@@ -8,6 +8,7 @@
 ![OpenCV](https://img.shields.io/badge/OpenCV-ArUco-5C3EE8?logo=opencv&logoColor=white)
 ![Arduino](https://img.shields.io/badge/Arduino-Mega_2560-00878F?logo=arduino&logoColor=white)
 ![Inventor](https://img.shields.io/badge/CAD-Inventor_2027-F9B52B)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
 <img src="docs/images/station.jpg" alt="The balancer holding a green ball on its two-rod beam" width="900">
 
@@ -138,3 +139,7 @@ V1 is here: [1D Ball Balancer](https://github.com/leprayz/1DBallBalancer).
 
 - The board's hole pattern (102 x 76 mm) comes from a third-party manual. It fits my MKS Gen L, measure yours.
 - Every printer is a little different. Print one end cap and one spacer first and check the fits, see [printing.md](docs/printing.md#fits-to-check-first).
+
+## License
+
+[MIT](LICENSE), for the code, the CAD files and the documentation.
