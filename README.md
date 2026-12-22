@@ -69,7 +69,7 @@ Motor, board, belt and power supply come from an old Artillery Sidewinder X1. Ev
 | Step | What you do | Guide |
 |---|---|---|
 | 1 | Get the parts and tools | [Bill of materials](docs/BOM.md) |
-| 2 | Print the 9 parts, base plate in PETG, the rest in PLA | [Printing](docs/printing.md) |
+| 2 | Print the 9 parts, base plate in PETG, the rest in PLA | [Printing](docs/printing.md), [STL files](STL) |
 | 3 | Cut the rods, put the beam, axle and belt together | [Assembly](docs/assembly.md) |
 | 4 | Connect motor, power and USB | [Wiring](docs/assembly.md#6-wiring) |
 | 5 | Calibrate the camera and the beam, then balance | [Quick start](#quick-start) |
@@ -116,6 +116,7 @@ After the first time, only the `activate` line and `balance.py` are needed. Put 
 | `Ballbalancer_V2.iam` | main assembly (Autodesk Inventor 2027). The beam can be dragged within +-15 degrees and springs back to level |
 | `Wippe.iam` | beam sub-assembly, the ball can be dragged along the rods |
 | `*.ipt` | printed parts, each rebuilt from its parameters by the iLogic rule `Aufbau` |
+| `STL/` | print files, already in print orientation |
 | `Kaufteile/` | simplified models of the bought and reused parts |
 | `docs/` | documentation and pictures |
 | `firmware/` | beam actuator firmware, uploader and a stepper test sketch (Arduino Mega 2560) |
