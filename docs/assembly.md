@@ -23,8 +23,6 @@ Cut two 400 mm pieces with a fine hacksaw or a small pipe cutter. File the ends 
 - Press both rods into the clips from above.
 - Push an end cap onto each end and clamp each rod with an M3 x 8 from below.
 
-<img src="images/hub_detail.png" alt="Hub detail" width="480">
-
 ## 4. Axle
 
 Hold the beam between the towers and push the bolt through in this order:
@@ -41,7 +39,7 @@ The belt is open, each end wraps around a post inside the hub.
 2. Run the belt around the pulley, teeth inwards, and fix the other end the same way.
 3. Push the motor away until the belt is tight, then tighten its screws.
 
-<img src="images/drive_front_left.png" alt="Drive side" width="560">
+<img src="images/belt_drive.jpg" alt="Belt from the hub to the motor pulley" width="640">
 
 ## 6. Markers
 
@@ -53,6 +51,8 @@ Cut out one set of the [ArUco markers](print/aruco_markers.pdf) and glue them on
 | 1 | right end cap |
 | 2 | left tab on the base |
 | 3 | right tab on the base |
+
+<img src="images/station.jpg" alt="All four markers in place, seen from the camera side" width="640">
 
 ## 7. Wiring
 

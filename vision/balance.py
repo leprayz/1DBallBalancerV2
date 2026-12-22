@@ -29,6 +29,7 @@ from control import DEFAULTS, Controller, StepperModel
 from tracker import BALL_PRESETS, BeamTracker, load_settings
 
 SAVED_PARAMS = ("kp", "kd", "ki", "ref_tau", "limit", "level")
+SETTLE = 2.5    # s after a setpoint change until the holding error counts
 
 
 class Demo:
@@ -109,7 +110,7 @@ def main():
     t_start = time.perf_counter()
     warm_end = t_start + 4.0
     warm = []
-    errs = []
+    errs, held, settled = [], None, 0.0
     fps = 0.0
     last_done = last_print = last_live = t_start
     live_mtime = None
@@ -142,7 +143,7 @@ def main():
                     if fresh and now > warm_end - 1.0:
                         warm.append(angle)
                     if dash is not None:
-                        dash.draw(frame, res, {"mode": "starting", "ball": pos, "rms": 0, "cmd": 0,
+                        dash.draw(frame, res, {"mode": "starting", "ball": pos, "rms": None, "cmd": 0,
                                                          "level": p["level"], "fps": 0, "latency": 0,
                                                          "setpoint": setpoint}, p)
                     continue
@@ -174,10 +175,13 @@ def main():
             else:
                 ctl.step(t_img, now, pos if (fresh and pos is not None) else None, setpoint)
             beam.target(to_stepper(ctl.cmd))
-            if ctl.mode == "balance" and pos is not None:
+            # error while holding: starts again a moment after the setpoint moved
+            if setpoint != held:
+                held, errs, settled = setpoint, [], now + SETTLE
+            if ctl.mode == "balance" and pos is not None and now > settled:
                 errs.append((now, pos - setpoint))
             errs = [e for e in errs if e[0] > now - 10]
-            rms = math.sqrt(np.mean([e * e for _, e in errs])) if errs else 0.0
+            rms = math.sqrt(np.mean([e * e for _, e in errs])) if errs else None
             done = time.perf_counter()
             fps = 0.9 * fps + 0.1 / max(done - last_done, 1e-3)
             last_done = done
@@ -219,7 +223,8 @@ def main():
             if now - last_print >= 1.0:
                 last_print = now
                 ball = f"{pos:+6.1f}" if pos is not None else "  --- "
-                print(f"{ctl.mode:8s} ball {ball} mm  setpoint {setpoint:+6.1f}  rms(10 s) {rms:5.2f} mm  "
+                hold = f"{rms:5.2f}" if rms is not None else "  ---"
+                print(f"{ctl.mode:8s} ball {ball} mm  setpoint {setpoint:+6.1f}  rms(10 s) {hold} mm  "
                       f"beam {ctl.cmd:+6.2f}  level {est.level:+.2f}  {fps:4.1f} fps")
 
             if dash is None:

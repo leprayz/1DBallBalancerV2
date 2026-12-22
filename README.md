@@ -12,9 +12,9 @@ Built by **Robert Kruckenhauser** · [LinkedIn](https://www.linkedin.com/in/robe
 ![Inventor](https://img.shields.io/badge/CAD-Inventor_2027-F9B52B)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
-<img src="docs/images/station.jpg" alt="The balancer holding a green ball on its two-rod beam" width="900">
+<img src="docs/images/drive.jpg" alt="The balancer: ball on two aluminium rods, blue hub, belt drive and control board" width="900">
 
-[In action](#in-action) · [What's inside](#whats-inside) · [How it works](#how-it-works) · [Build it](#build-it)
+[In action](#in-action) · [How it works](#how-it-works) · [What's inside](#whats-inside) · [Mechanics](#mechanics) · [Build it](#build-it)
 
 </div>
 
@@ -26,9 +26,9 @@ One webcam sees the beam and the ball, a laptop decides, and a stepper from an o
 
 ## In action
 
-<img src="docs/images/dashboard.gif" alt="Dashboard recording: the ball follows setpoint steps" width="900">
+<img src="docs/images/dashboard.webp" alt="Dashboard recording: the ball follows setpoint steps" width="900">
 
-Click on the beam and the ball goes there.
+Live dashboard on the real balancer. Click on the beam and the ball goes there.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/steps_dark.png">
@@ -36,6 +36,15 @@ Click on the beam and the ball goes there.
 </picture>
 
 Auto-tune cut the error left at the end of each step from about 3.7 to 1.4 mm.
+
+## How it works
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/loop_dark.svg">
+  <img src="docs/images/loop_light.svg" alt="Control loop: webcam, tracker, estimator, PID, board and motor, beam and ball" width="900">
+</picture>
+
+Camera and motor are about 0.1 s late. A model of the ball and the motor predicts where the ball will be, and the PID acts on that. More in the [software guide](vision/README.md#how-it-works).
 
 ## What's inside
 
@@ -48,41 +57,15 @@ Auto-tune cut the error left at the end of each step from about 3.7 to 1.4 mm.
 | **Auto-tune** | Gaussian process search that only keeps gains that beat the old ones |
 | **Tools** | Full-screen live dashboard and a simulator fitted to recorded runs |
 
-## How it works
+## Mechanics
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/loop_dark.svg">
-  <img src="docs/images/loop_light.svg" alt="Control loop: webcam, tracker, estimator, PID, board and motor, beam and ball" width="900">
-</picture>
+<img src="docs/images/turntable.webp" alt="Turning 3D model of the balancer with the ball rolling on the beam" width="900">
 
-Camera and motor are about 0.1 s late. A model of the ball and the motor predicts where the ball will be, and the PID acts on that. More in the [software guide](vision/README.md#how-it-works).
-
-## Build it
+Designed in Inventor. A 3:1 belt turns the beam on two ball bearings, and all parts print without supports. The motor, board, belt and power supply come from an old Artillery Sidewinder X1.
 
 <img src="docs/images/exploded.jpg" alt="Exploded view of the balancer with all parts named" width="900">
 
-Motor, board, belt and power supply come from an old Artillery Sidewinder X1. The rest is printed or from the hardware store.
-
-1. **Get the parts:** [bill of materials](docs/BOM.md)
-2. **Print:** [STL files](STL) and [settings](docs/printing.md), [ArUco markers](docs/print/aruco_markers.pdf) and [checkerboard](docs/print/checkerboard.pdf) on paper
-3. **Assemble and wire:** [assembly guide](docs/assembly.md)
-4. **Calibrate and balance:** [software guide](vision/README.md)
-
-<img src="docs/images/drive.jpg" alt="Hub, belt drive and control board" width="900">
-
-<details>
-<summary><b>CAD pictures</b></summary>
-<br>
-
-| | |
-|---|---|
-| ![Beam tilting while the ball rolls](docs/images/tilt.gif) | ![Turntable](docs/images/orbit.gif) |
-| ![Assembly](docs/images/assembly_iso.png) | ![Belt drive](docs/images/hub_detail.png) |
-| ![Front view](docs/images/front_view.png) | ![Top view](docs/images/top_view.png) |
-
-</details>
-
-## What changed from V1
+### What changed from V1
 
 [V1](https://github.com/leprayz/1DBallBalancer) had backlash in the servo and a push rod that made the angle non-linear. V2 fixes both. The reasons behind each choice are in the [design notes](docs/design-notes.md).
 
@@ -93,6 +76,13 @@ Motor, board, belt and power supply come from an old Artillery Sidewinder X1. Th
 | Sensor | VL53L0X time-of-flight, IMU | webcam, ArUco markers |
 | Controller | ESP32-S3 | laptop, MKS Gen L (reused) |
 | Pivot | servo horn | M8 axle in two 608 bearings |
+
+## Build it
+
+1. **Get the parts:** [bill of materials](docs/BOM.md)
+2. **Print:** [STL files](STL) and [settings](docs/printing.md), [ArUco markers](docs/print/aruco_markers.pdf) and [checkerboard](docs/print/checkerboard.pdf) on paper
+3. **Assemble and wire:** [assembly guide](docs/assembly.md)
+4. **Calibrate and balance:** [software guide](vision/README.md)
 
 ## License
 

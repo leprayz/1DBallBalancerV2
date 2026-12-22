@@ -253,7 +253,9 @@ class Dashboard:
         self._text(img, mode.capitalize(), x + p(18), y + p(56), 1.3, col, 2)
         self._text(img, f"{st['fps']:.0f} fps  {st['latency']:.0f} ms", x + w - p(18), y + p(48), 0.55, DIM, right=True)
         ball = f"ball {st['ball']:+.1f} mm" if st["ball"] is not None else "ball ---"
-        self._text(img, f"{ball}    error {st['rms']:.1f} mm rms", x + p(18), y + p(96), 0.7)
+        if st["rms"] is not None:
+            ball += f"    holding error {st['rms']:.1f} mm rms"
+        self._text(img, ball, x + p(18), y + p(96), 0.7)
         if st.get("note"):
             self._text(img, st["note"], x + p(18), y + p(130), 0.55, ACCENT if tuning else DIM)
         y += p(150) + gap
