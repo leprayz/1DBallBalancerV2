@@ -12,39 +12,41 @@
 
 <img src="docs/images/station.jpg" alt="The balancer holding a green ball on its two-rod beam" width="900">
 
-[In action](#in-action) · [How it works](#how-it-works) · [Build it](#build-it) · [Quick start](#quick-start) · [Dashboard and auto-tune](vision/README.md#balancing)
+[In action](#in-action) · [What's inside](#whats-inside) · [How it works](#how-it-works) · [Build it](#build-it)
 
 </div>
 
-One webcam sees the beam and the ball, a laptop decides, and a stepper from an old 3D printer tilts the beam. No sensor on the beam, no wires to it, and it tunes its own controller.
-
-## At a glance
+One webcam sees the beam and the ball, a laptop decides, and a stepper from an old 3D printer tilts the beam. There is no sensor on the beam, and the controller tunes itself.
 
 | | |
 |---|---|
-| Accuracy | 1.1 to 1.2 mm rms while holding the ball still |
-| Overshoot | 3.7 mm at most in setpoint steps of 30 to 90 mm |
-| Track | two 4 mm aluminium rods, about 330 mm usable |
-| Drive | NEMA 17, 3:1 GT2 belt, 0.0375 degrees per microstep, no gear backlash |
-| Tilt | +-4.5 degrees while balancing, +-15 degrees mechanically |
-| Sensing | webcam with ArUco markers, 640 x 480 at about 25 fps |
-| Printed parts | 9 (5 different), no support |
-| Size of the base | 226 x 130 mm |
-
-Measured on the real balancer after an auto-tune.
+| **1.2 mm** | rms error while holding the ball still, in the middle or 60 mm off |
+| **3.7 mm** | largest overshoot in setpoint steps of 30 to 90 mm |
+| **5 min** | for the auto-tune to find P, I and D on the real hardware |
 
 ## In action
 
 <img src="docs/images/dashboard.gif" alt="Dashboard recording: the ball follows setpoint steps" width="900">
 
-Click anywhere on the beam and the ball goes there. The dashboard shows the camera picture, live plots and every setting.
+Click on the beam and the ball goes there.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/steps_dark.png">
   <img src="docs/images/steps_light.png" alt="Ball position over time for setpoint steps, before and after auto-tune" width="900">
 </picture>
 
-**Auto-tune** finds P, I and D in about 5 minutes and only keeps them if they beat the old ones. Here it cut the error left at the end of each step from about 3.7 to 1.4 mm.
+Auto-tune cut the error left at the end of each step from about 3.7 to 1.4 mm.
+
+## What's inside
+
+| | |
+|---|---|
+| **Mechanics** | Parametric Inventor model, 9 printed parts without supports, 3:1 belt drive without gear backlash |
+| **Firmware** | C++ on an ATmega2560: 20 kHz step timer, acceleration-limited motion, watchdog |
+| **Vision** | ArUco markers followed with sub-pixel image alignment, angle in 3D, ball found by colour |
+| **Control** | Extended Kalman filter, delay prediction, PID with feed-forward |
+| **Auto-tune** | Gaussian process search that only keeps gains that beat the old ones |
+| **Tools** | Full-screen live dashboard and a simulator fitted to recorded runs |
 
 ## How it works
 
@@ -59,23 +61,18 @@ flowchart LR
     fw -.->|real position| est
 ```
 
-Camera and motor are about 0.1 s late, so a model of the ball and the motor predicts where the ball will be, and the PID acts on that. The laptop does the thinking, the board only moves the beam smoothly to the latest target. If the laptop stops talking, the beam stops and holds. More in [vision/README.md](vision/README.md#how-it-works).
+Camera and motor are about 0.1 s late. A model of the ball and the motor predicts where the ball will be, and the PID acts on that. More in [vision/README.md](vision/README.md#how-it-works).
 
 ## Build it
 
 <img src="docs/images/exploded.jpg" alt="Exploded view of the balancer with all parts named" width="900">
 
-Motor, board, belt and power supply come from an old Artillery Sidewinder X1. Everything else is printed or from the hardware store. The belt and the M3 screws are left out of the picture.
+Motor, board, belt and power supply come from an old Artillery Sidewinder X1. The rest is printed or from the hardware store.
 
-| Step | What you do | Guide |
-|---|---|---|
-| 1 | Get the parts and tools | [Bill of materials](docs/BOM.md) |
-| 2 | Print the 9 parts, base plate in PETG, the rest in PLA | [Printing](docs/printing.md), [STL files](STL) |
-| 3 | Cut the rods, put the beam, axle and belt together | [Assembly](docs/assembly.md) |
-| 4 | Connect motor, power and USB | [Wiring](docs/assembly.md#6-wiring) |
-| 5 | Calibrate the camera and the beam, then balance | [Quick start](#quick-start) |
-
-Curious why it is built this way? The [design notes](docs/design-notes.md) explain it.
+1. **Get the parts:** [bill of materials](docs/BOM.md)
+2. **Print:** [STL files](STL) and [settings](docs/printing.md), [ArUco markers](docs/print/aruco_markers.pdf) and [checkerboard](docs/print/checkerboard.pdf) on paper
+3. **Assemble and wire:** [assembly guide](docs/assembly.md)
+4. **Calibrate and balance:** [software guide](vision/README.md)
 
 <img src="docs/images/drive.jpg" alt="Hub, belt drive and control board" width="900">
 
@@ -89,57 +86,20 @@ Curious why it is built this way? The [design notes](docs/design-notes.md) expla
 | ![Assembly](docs/images/assembly_iso.png) | ![Belt drive](docs/images/hub_detail.png) |
 | ![Front view](docs/images/front_view.png) | ![Top view](docs/images/top_view.png) |
 
-Renders from the Inventor model. Orange = PLA, dark grey = PETG.
-
 </details>
 
-## Quick start
+## What changed from V1
 
-With the hardware assembled and the board on COM6 (Windows, Python 3.10 or newer):
-
-```
-cd vision
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-python ..\firmware\upload.py COM6 --build balancer
-python calibrate.py
-python beam_calibrate.py --port COM6
-python balance.py --port COM6
-```
-
-After the first time, only the `activate` line and `balance.py` are needed. Put the ball on the beam and press **Auto-tune** in the dashboard. Details are in [vision/README.md](vision/README.md).
-
-## Files
-
-| Path | Content |
-|---|---|
-| `Ballbalancer_V2.iam` | main assembly (Autodesk Inventor 2027). The beam can be dragged within +-15 degrees and springs back to level |
-| `Wippe.iam` | beam sub-assembly, the ball can be dragged along the rods |
-| `*.ipt` | printed parts, each rebuilt from its parameters by the iLogic rule `Aufbau` |
-| `STL/` | print files, already in print orientation |
-| `Kaufteile/` | simplified models of the bought and reused parts |
-| `docs/` | documentation and pictures |
-| `firmware/` | beam actuator firmware, uploader and a stepper test sketch (Arduino Mega 2560) |
-| `vision/` | camera calibration, tracker, controller, dashboard and simulator (Python, OpenCV) |
-
-## Changes from V1
-
-V1 is here: [1D Ball Balancer](https://github.com/leprayz/1DBallBalancer).
+[V1](https://github.com/leprayz/1DBallBalancer) had backlash in the servo and a push rod that made the angle non-linear. V2 fixes both. The reasons behind each choice are in the [design notes](docs/design-notes.md).
 
 | | V1 | V2 |
 |---|---|---|
-| Actuator | MG996R servo + push rod | NEMA 17 + GT2 belt 3:1 |
-| Track | curved printed channel | 2 aluminium rods |
-| Board | ESP32-S3 | MKS Gen L (reused) |
-| Sensor | VL53L0X time-of-flight + IMU | webcam + ArUco markers |
+| Actuator | MG996R servo, push rod | NEMA 17, 3:1 GT2 belt |
+| Track | curved printed channel | two aluminium rods |
+| Sensor | VL53L0X time-of-flight, IMU | webcam, ArUco markers |
+| Controller | ESP32-S3 | laptop, MKS Gen L (reused) |
 | Pivot | servo horn | M8 axle in two 608 bearings |
-
-## Before you build your own
-
-- The board's hole pattern (102 x 76 mm) comes from a third-party manual. It fits my MKS Gen L, measure yours.
-- Every printer is a little different. Print one end cap and one spacer first and check the fits, see [printing.md](docs/printing.md#fits-to-check-first).
 
 ## License
 
-[MIT](LICENSE), for the code, the CAD files and the documentation.
+[MIT](LICENSE)

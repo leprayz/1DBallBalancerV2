@@ -73,7 +73,7 @@ def main():
 
     grabber, seq, K, dist = open_camera_and_calib(args)
     s = load_settings()
-    trk = BeamTracker(K, dist, args.marker_mm, [0, 1, 2, 3], s.get("ball_hsv", BALL_PRESETS["orange"]), 330)
+    trk = BeamTracker(K, dist, args.marker_mm, [0, 1, 2, 3], s.get("ball_hsv", BALL_PRESETS["green"]), 330)
     trk.use_filter = False
     trk.load_model_state(cal.get("beam_model"))
     beam = Beam(args.port)
@@ -247,12 +247,8 @@ def main():
                 if kind == "setpoint":
                     setpoint, demo = max(-120.0, min(120.0, val)), None
                 elif kind == "param":
-                    k, v = val
-                    if k == "setpoint":
-                        setpoint, demo = v, None
-                    else:
-                        p[k] = v
-                        ctl.update_gains()
+                    p[val[0]] = val[1]
+                    ctl.update_gains()
                 elif kind == "button":
                     if val == "quit":
                         key = ord("q")
@@ -267,9 +263,9 @@ def main():
             if key == ord("q"):
                 break
             if key == ord("a"):
-                setpoint, demo = setpoint - 10, None
+                setpoint, demo = max(-120.0, setpoint - 10), None
             elif key == ord("d"):
-                setpoint, demo = setpoint + 10, None
+                setpoint, demo = min(120.0, setpoint + 10), None
             elif key == ord("c"):
                 setpoint, demo = 0.0, None
             elif key == ord("p"):

@@ -1,6 +1,6 @@
 """Live beam tracker: ArUco markers on the beam and the base, beam angle and ball position.
 
-Markers (DICT_4X4_50, 20 mm, printed upright, facing the camera):
+Markers (DICT_4X4_50, 20 mm, docs/print/aruco_markers.pdf, upright, facing the camera):
   ID 0  left end cap      ID 1  right end cap
   ID 2  base, left        ID 3  base, right
 
@@ -387,7 +387,6 @@ class BeamTracker:
         t = self.tmpl[i]
         model = self._model_warp(i)
         if model is not None:
-            move = float(np.linalg.norm(model[:, 2] - t["W"][:, 2]))
             c = self._track(gray, i, model, coarse=False, margin=8)
             if c is None:
                 c = self._track(gray, i, model, coarse=True, margin=10)
@@ -857,7 +856,7 @@ def main():
     ap.add_argument("--no-calib", action="store_true", help="run without calibration (2D image angle only)")
     ap.add_argument("--marker-mm", type=float, default=20.0, help="printed marker size, black square edge (default 20)")
     ap.add_argument("--ids", type=int, nargs=4, default=[0, 1, 2, 3], metavar=("LEFT", "RIGHT", "BASE_L", "BASE_R"))
-    ap.add_argument("--ball", choices=sorted(BALL_PRESETS), default="orange", help="ball colour preset")
+    ap.add_argument("--ball", choices=sorted(BALL_PRESETS), default="green", help="ball colour preset (default green)")
     ap.add_argument("--track-mm", type=float, default=330.0, help="track length, only used without calibration")
     ap.add_argument("--hold-base", type=float, default=2.0,
                     help="seconds a base marker keeps its last position when it is not seen (default 2)")

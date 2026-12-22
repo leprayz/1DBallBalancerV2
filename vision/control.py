@@ -43,7 +43,6 @@ class StepperModel:
         if abs(pos - ref) > 0.08:            # the mirror drifted: shift it (and its recent history) by the error
             d = pos - ref
             self.pos += d
-            self.target = self.target       # unchanged
             self.hist = [(tt, a + d) for tt, a in self.hist[-200:]]
 
     @staticmethod

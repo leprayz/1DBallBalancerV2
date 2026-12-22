@@ -5,25 +5,6 @@ OldVersions/
 *.lck
 _alt/
 
-# Generated / large / machine-specific
-Orca/*.gcode
-Orca/cli_out.txt
-Orca/cli_err.txt
-Orca/k2_resolved_source.config
-# early draft profiles (contain the printer's local IP address)
-Orca/machine_K2.json
-Orca/process_Ballbalancer_PLA.json
-Orca/filament_Ballbalancer_PLA.json
-Orca/test*.3mf
-Orca/t_*.3mf
-
-# outdated renders
-Renders/Ballbalancer_V2_Draufsicht.png
-Renders/Endkappe_iso.png
-Renders/Grundplatte_iso.png
-Renders/Nabe_iso.png
-
-# not part of the repository (slicing is done locally)
+# local only: slicer projects and old renders
 Orca/
 Renders/
-

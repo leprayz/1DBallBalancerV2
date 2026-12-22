@@ -7,7 +7,7 @@ from pathlib import Path
 
 import serial
 
-from common import FrameGrabber, calib_path, choose_mode, load_calibration, open_camera
+from common import FrameGrabber, calib_path, choose_mode, list_cameras, load_calibration, open_camera
 
 USTEPS_PER_DEG = 200 * 16 * 3 / 360.0
 
@@ -103,6 +103,9 @@ class Beam:
 
 def open_camera_and_calib(args):
     """Camera, frame grabber and calibration (K, dist) the way tracker.py opens them."""
+    if args.list_cameras:
+        list_cameras(args.backend)
+        raise SystemExit
     width, height, fps = choose_mode(args)
     cap = open_camera(args.camera, width, height, fps, args.format, args.exposure, args.camera_settings,
                       args.backend)

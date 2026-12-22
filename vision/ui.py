@@ -264,7 +264,6 @@ class Dashboard:
         self._plot(img, x, y, w, ph, -8, 8, "beam angle (deg)", [(3, CMD, "command"), (4, BEAM, "camera")])
         y += ph + gap
         cv2.rectangle(img, (x, y), (x + w, H - gap), PANEL, -1)
-        n = 3
         for row, group in enumerate((self.sliders[:3], self.sliders[3:])):
             n = len(group)
             sw = (w - (n + 1) * p(24)) // n

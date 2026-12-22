@@ -126,7 +126,7 @@ bool moveTo(long target) {
 void printHelp() {
   Serial.println(F("--- stepper test ---"));
   Serial.println(F("+ / -        jog one step of the jog size"));
-  Serial.println(F("j <n>        jog size in microsteps (now shown by 'p')"));
+  Serial.println(F("j <n>        jog size in microsteps (shown by 'p')"));
   Serial.println(F("m <n>        move n microsteps (relative, +/-)"));
   Serial.println(F("a <deg>      go to beam angle (absolute, from zero)"));
   Serial.println(F("r <deg>      move beam angle relative"));

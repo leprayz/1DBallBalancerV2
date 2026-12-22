@@ -21,7 +21,7 @@ class CameraAngle:
     def __init__(self, args):
         self.grabber, self.seq, K, dist = open_camera_and_calib(args)
         s = load_settings()
-        self.tracker = BeamTracker(K, dist, args.marker_mm, [0, 1, 2, 3], s.get("ball_hsv", BALL_PRESETS["orange"]), 330)
+        self.tracker = BeamTracker(K, dist, args.marker_mm, [0, 1, 2, 3], s.get("ball_hsv", BALL_PRESETS["green"]), 330)
         self.tracker.use_filter = False
 
     def frame(self):

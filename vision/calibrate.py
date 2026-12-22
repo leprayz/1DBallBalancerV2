@@ -1,9 +1,9 @@
 """Camera calibration with a checkerboard, captured live from the webcam.
 
-Hold the printed checkerboard in front of the camera. When the corners are found
+Hold the printed checkerboard (docs/print/checkerboard.pdf) in front of the camera. When the corners are found
 the overlay turns green; press SPACE to keep that frame. Collect 15-25 frames
 from different angles and distances (tilted, near the corners of the image),
-then press C to calibrate. The result is written to camera_calib.json.
+then press C to calibrate. The result is written to camera_calib_<W>x<H>.json.
 
 Keys:  SPACE capture   C calibrate and save   U undo last   Q / ESC quit
 """

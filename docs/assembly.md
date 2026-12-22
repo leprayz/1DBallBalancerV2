@@ -1,72 +1,67 @@
 # Assembly
 
-Rough order. Nothing here is glued, everything can be taken apart again.
-
 ![Exploded view](images/exploded.jpg)
 
-The belt and the M3 screws are left out of the picture.
+The belt and the M3 screws are left out of the picture. Only the paper markers are glued, everything else comes apart again.
 
-## 1. Cut the rods
+## 1. Rods
 
-The track is two 400 mm pieces cut from one 1 m aluminium rod (4 mm, anodised). Aluminium this thin is soft and easy to cut.
-
-- Put masking tape around the rod at 400 mm and mark the cut on the tape. The tape also protects the anodised surface.
-- Clamp the rod in a vice between two pieces of wood or folded cardboard so the jaws don't dent it.
-- Cut with a junior hacksaw (fine blade, 32 TPI) using light strokes. A small pipe cutter (the kind for 3-22 mm copper pipe) also works on solid 4 mm aluminium and gives a cleaner, square end: tighten a little every turn.
-- File the ends flat and take the sharp edge off with a few strokes at an angle. A clean end slides into the end caps much more easily.
-- Hold both rods next to each other and check they are the same length (within about 0.5 mm).
-
-The remaining 200 mm is a spare.
+Cut two 400 mm pieces with a fine hacksaw or a small pipe cutter. File the ends flat and break the edges, so they slide into the end caps.
 
 ## 2. Base plate
 
-- Press a 608 bearing into each tower from the outside. The seat has a shoulder on the inside, so the bearing can only go in one way.
-- Mount the NEMA 17 to the motor plate with 4 x M3 x 8. The holes are slots - leave the screws loose for now, they set the belt tension later.
-- Push the GT2 pulley onto the motor shaft, set screw on the flat of the shaft. Line it up by eye with the groove of the hub (the middle of the towers).
+- Press a 608 bearing into each tower from the outside.
+- Mount the motor with 4 x M3 x 8. Leave the screws loose, the slots set the belt tension later.
+- Put the pulley on the shaft, in line with the groove of the hub.
 - Screw the control board onto the four standoffs (4 x M3 x 8).
 
 ## 3. Beam
 
-- Screw the rod holder (`Stabhalter`) onto the flat seat of the hub (`Nabe`) with the two countersunk M3 x 12.
-- Snap both rods into the clips of the rod holder from above. The clip opening faces the ball path, so the rods press in with a small click.
-- Slide an end cap onto each end of the rods (16 mm deep) and tighten one M3 x 8 from below per rod. The screw tip presses the rod against the top of the hole.
+- Screw the rod holder onto the hub (2 x M3 x 12, countersunk).
+- Press both rods into the clips from above.
+- Push an end cap onto each end and clamp each rod with an M3 x 8 from below.
 
 ![Hub detail](images/hub_detail.png)
 
 ## 4. Axle
 
-Put the beam between the towers and push the M8 bolt through, in this order:
+Hold the beam between the towers and push the bolt through in this order:
 
-bolt head - spacer - bearing - spacer - hub - spacer - bearing - spacer - nyloc nut
+bolt head, spacer, bearing, spacer, **hub**, spacer, bearing, spacer, nut
 
-Tighten the nut until the stack is clamped. The beam has to turn freely in the bearings, and the hub must not slide sideways.
+Tighten until nothing slides sideways. The beam must still turn freely.
 
 ## 5. Belt
 
-The belt is open, not a loop. Each end is wrapped around a printed post inside the hub.
+The belt is open, each end wraps around a post inside the hub.
 
-1. Hold the beam level.
-2. Push one belt end into an anchor slot, around the post and back out next to itself. Pull it tight and put a cable tie around both layers.
-3. Run the belt around the motor pulley (teeth facing in) and back to the second slot. Pull it tight by hand and fix it the same way.
-4. Slide the motor away from the axle in its slots until the belt is tight and gives a low note when you pluck it, then tighten the 4 motor screws. Don't overdo it, PETG and PLA creep under constant load.
-5. Cut the belt tails, leaving about 10 mm.
+1. Hold the beam level. Push one end into its slot, around the post and back out, then fix it with a cable tie.
+2. Run the belt around the pulley, teeth inwards, and fix the other end the same way.
+3. Push the motor away until the belt is tight, then tighten its screws.
 
 ![Drive side](images/drive_front_left.png)
 
-## 6. Wiring
+## 6. Markers
+
+Cut out one set of the [ArUco markers](print/aruco_markers.pdf) and glue them on upright, on the side that faces the camera:
+
+| ID | Place, as the camera sees it |
+|---|---|
+| 0 | left end cap |
+| 1 | right end cap |
+| 2 | left tab on the base |
+| 3 | right tab on the base |
+
+## 7. Wiring
 
 ![Wiring](images/wiring.svg)
 
-- Switch the power supply off before you plug or unplug the motor. Pulling the plug under power can destroy the stepper driver.
-- The motor goes into the **X** socket. The driver is set to 1/16 microstepping, the firmware counts on that.
-- Check + and - at the board's power input before you switch on.
-- There is no endstop. The beam angle comes from the camera when the balancer starts.
-- If the beam turns the wrong way, leave the cable alone: `beam_calibrate.py` measures the direction and saves it.
+- The motor goes into the **X** socket, with the driver set to 1/16 microsteps.
+- Always switch the power off before you plug or unplug the motor, or the driver can die.
+- If the beam turns the wrong way, leave the cable alone. `beam_calibrate.py` corrects it.
 
-## 7. Check
+## 8. Check
 
-- Tilt the beam by hand to both ends (+-15 degrees). Nothing should rub, the belt stays in the groove.
-- Roll the ball from end to end. It passes over the rod holder without touching it.
-- The pulley turns three times as far as the beam (3:1).
+Tilt the beam by hand to both ends (±15°). Nothing may rub, and the ball must roll over the rod holder without touching it.
 
-![Front view](images/front_view.png)
+Next: [calibrate and balance](../vision/README.md).
