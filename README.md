@@ -61,7 +61,7 @@ Camera and motor are about 0.1 s late. A model of the ball and the motor predict
 
 <img src="docs/images/turntable.webp" alt="Turning 3D model of the balancer with the ball rolling on the beam" width="900">
 
-Designed in Inventor. A 3:1 belt turns the beam on two ball bearings, and all parts print without supports. The motor, board, belt and power supply come from an old Artillery Sidewinder X1.
+Designed in Inventor ([CAD files](cad)). A 3:1 belt turns the beam on two ball bearings, and all parts print without supports. The motor, board, belt and power supply come from an old Artillery Sidewinder X1.
 
 <img src="docs/images/exploded.jpg" alt="Exploded view of the balancer with all parts named" width="900">
 
