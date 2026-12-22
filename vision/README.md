@@ -1,5 +1,7 @@
 # Software
 
+[Overview](../README.md) · [1. Parts](../docs/BOM.md) · [2. Printing](../docs/printing.md) · [3. Assembly](../docs/assembly.md) · **4. Software** · [Design notes](../docs/design-notes.md)
+
 Tracker, controller and dashboard in Python. They run on the laptop, [the firmware](../firmware/balancer/balancer.ino) runs on the board.
 
 ## Setup
@@ -64,7 +66,7 @@ The blue triangle is the setpoint, the green circle is the ball.
 | **F** | full screen on / off |
 | **Q**, Esc | quit |
 
-**Auto-tune** takes about 5 minutes. It tries 16 sets of gains on the real ball, then compares the best one with the old gains and only keeps it if it is at least 5 % better. Any control stops it and brings the old gains back.
+**Auto-tune** takes about 5 minutes. It tries 16 sets of gains on the real ball, then compares the best one with the old gains and only keeps it if it is at least 5% better. Any control stops it and brings the old gains back.
 
 **No hardware?** `python simulate.py` runs the same controller on a simulated ball, `--auto-tune` tunes it.
 

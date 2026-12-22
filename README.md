@@ -20,11 +20,9 @@ Built by **Robert Kruckenhauser** · [LinkedIn](https://www.linkedin.com/in/robe
 
 One webcam sees the beam and the ball, a laptop decides, and a stepper from an old 3D printer tilts the beam. There is no sensor on the beam, and the controller tunes itself.
 
-| | |
-|---|---|
-| **1.2 mm** | rms error while holding the ball still, in the middle or 60 mm off |
-| **3.7 mm** | largest overshoot in setpoint steps of 30 to 90 mm |
-| **5 min** | for the auto-tune to find P, I and D on the real hardware |
+| 1.2 mm | 3.7 mm | 5 min |
+|:---:|:---:|:---:|
+| rms error while holding the ball still | largest overshoot in steps of 30 to 90 mm | auto-tune on the real hardware |
 
 ## In action
 
@@ -41,7 +39,7 @@ Auto-tune cut the error left at the end of each step from about 3.7 to 1.4 mm.
 
 ## What's inside
 
-| | |
+| Area | In this project |
 |---|---|
 | **Mechanics** | Parametric Inventor model, 9 printed parts without supports, 3:1 belt drive without gear backlash |
 | **Firmware** | C++ on an ATmega2560: 20 kHz step timer, acceleration-limited motion, watchdog |
@@ -52,18 +50,12 @@ Auto-tune cut the error left at the end of each step from about 3.7 to 1.4 mm.
 
 ## How it works
 
-```mermaid
-flowchart LR
-    cam[Webcam] -->|picture| trk[Tracker<br/>beam angle, ball position]
-    trk --> est[Estimator<br/>Kalman filter + ball model]
-    est -->|predicted ball| pid[PID]
-    pid -->|target angle, USB| fw[MKS Gen L<br/>20 kHz step timer]
-    fw --> mot[NEMA 17<br/>3:1 belt] --> beam[Beam + ball]
-    beam -.-> cam
-    fw -.->|real position| est
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/loop_dark.svg">
+  <img src="docs/images/loop_light.svg" alt="Control loop: webcam, tracker, estimator, PID, board and motor, beam and ball" width="900">
+</picture>
 
-Camera and motor are about 0.1 s late. A model of the ball and the motor predicts where the ball will be, and the PID acts on that. More in [vision/README.md](vision/README.md#how-it-works).
+Camera and motor are about 0.1 s late. A model of the ball and the motor predicts where the ball will be, and the PID acts on that. More in the [software guide](vision/README.md#how-it-works).
 
 ## Build it
 

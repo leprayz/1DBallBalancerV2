@@ -1,12 +1,14 @@
 # Design notes
 
+[Overview](../README.md) · [1. Parts](BOM.md) · [2. Printing](printing.md) · [3. Assembly](assembly.md) · [4. Software](../vision/README.md) · **Design notes**
+
 Why things are the way they are.
 
 **Belt instead of servo.** V1 used a servo with a push rod. Its gearbox had backlash and the push rod made the angle non-linear. A stepper with a 3:1 belt has neither, and moves the beam 0.0375° per microstep.
 
 **Open belt.** The beam only turns ±15°, so the belt doesn't need to be a loop. Both ends wrap around printed posts in the hub and can be reached with the beam installed.
 
-**Two rods as a track.** The ball sits between two 4 mm rods, 25 mm apart. That guides it without walls and makes it roll about 15 % slower than on a flat surface, which gives the camera more time.
+**Two rods as a track.** The ball sits between two 4 mm rods, 25 mm apart. That guides it without walls and makes it roll about 15% slower than on a flat surface, which gives the camera more time.
 
 **Hub in two parts.** The belt groove needs the hub printed on its side, but then a rod clip would hang in the air. So the rod holder is its own part, printed flat.
 

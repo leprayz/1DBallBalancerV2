@@ -1,5 +1,7 @@
 # Assembly
 
+[Overview](../README.md) · [1. Parts](BOM.md) · [2. Printing](printing.md) · **3. Assembly** · [4. Software](../vision/README.md) · [Design notes](design-notes.md)
+
 ![Exploded view](images/exploded.jpg)
 
 The belt and the M3 screws are left out of the picture. Only the paper markers are glued, everything else comes apart again.
@@ -21,7 +23,7 @@ Cut two 400 mm pieces with a fine hacksaw or a small pipe cutter. File the ends 
 - Press both rods into the clips from above.
 - Push an end cap onto each end and clamp each rod with an M3 x 8 from below.
 
-![Hub detail](images/hub_detail.png)
+<img src="images/hub_detail.png" alt="Hub detail" width="480">
 
 ## 4. Axle
 
@@ -39,7 +41,7 @@ The belt is open, each end wraps around a post inside the hub.
 2. Run the belt around the pulley, teeth inwards, and fix the other end the same way.
 3. Push the motor away until the belt is tight, then tighten its screws.
 
-![Drive side](images/drive_front_left.png)
+<img src="images/drive_front_left.png" alt="Drive side" width="560">
 
 ## 6. Markers
 
@@ -64,4 +66,4 @@ Cut out one set of the [ArUco markers](print/aruco_markers.pdf) and glue them on
 
 Tilt the beam by hand to both ends (±15°). Nothing may rub, and the ball must roll over the rod holder without touching it.
 
-Next: [calibrate and balance](../vision/README.md).
+Next: [calibrate and balance](../vision/README.md)

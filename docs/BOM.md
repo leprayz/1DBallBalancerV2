@@ -1,16 +1,18 @@
 # Bill of materials
 
+[Overview](../README.md) · **1. Parts** · [2. Printing](printing.md) · [3. Assembly](assembly.md) · [4. Software](../vision/README.md) · [Design notes](design-notes.md)
+
 ## Printed parts
 
 | Part | File | Qty | Material |
 |---|---|---|---|
-| Base plate with towers and motor plate | [`Grundplatte`](../STL/Grundplatte_1x.stl) | 1 | PETG, the motor gets warm |
+| Base plate with towers and motor plate | [`Grundplatte`](../STL/Grundplatte_1x.stl) | 1 | PETG |
 | Hub / belt spool | [`Nabe`](../STL/Nabe_1x.stl) | 1 | PLA |
 | Rod holder | [`Stabhalter`](../STL/Stabhalter_1x.stl) | 1 | PLA |
 | End cap | [`Endkappe`](../STL/Endkappe_2x.stl) | 2 | PLA |
 | Spacer | [`Distanzring`](../STL/Distanzring_4x.stl) | 4 | PLA |
 
-The base plate is 226 x 130 mm. Settings are in [printing.md](printing.md).
+The base plate is 226 x 130 mm and PETG because the motor gets warm. Settings are in [printing.md](printing.md).
 
 ## Hardware
 
