@@ -4,6 +4,8 @@
 
 **A webcam, a stepper motor and a laptop keep a table tennis ball where you want it.**
 
+Built by **Robert Kruckenhauser** · [LinkedIn](https://www.linkedin.com/in/robert-kruckenhauser-477a55371/) · [Email](mailto:rob.kruckenhauser@gmail.com)
+
 ![Python](https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white)
 ![OpenCV](https://img.shields.io/badge/OpenCV-ArUco-5C3EE8?logo=opencv&logoColor=white)
 ![Arduino](https://img.shields.io/badge/Arduino-Mega_2560-00878F?logo=arduino&logoColor=white)
